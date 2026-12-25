@@ -7,6 +7,19 @@ Salut Julu ! Ce projet, c'est un seul point d'entrée Python (`termux_controle.p
 
 Pas de root. Pas de dépendances Python à installer. Que du Python 3 et les commandes `termux-api`.
 
+### Les fichiers du projet
+
+| Fichier | Rôle |
+| --- | --- |
+| `termux_controle.py` | Le lanceur unique : `web` ou `mcp`, plus toutes les actions et le mode simulation |
+| `page.html` | La page web (bleus pastel, gros boutons) |
+| `web_termux.py` | Le petit serveur HTTP local qui sert la page et l'API |
+| `mcp_termux.py` | Le serveur MCP pour Freebuff |
+| `mcp.exemple.json` | La config MCP prête à copier |
+| `tests/test_termux_controle.py` | Les tests hors téléphone |
+
+Garde tous ces fichiers dans le même dossier : `termux_controle.py` charge les autres à côté de lui.
+
 ---
 
 ## 1. Installer sur le téléphone
@@ -208,7 +221,8 @@ Le mode `--simulation` (ou la variable `TERMUX_CONTROLE_SIMULATION=1`) fabrique 
 Testé sur machine Linux (sans téléphone), avec des simulations :
 
 - La syntaxe Python et les tests unitaires (`tests/test_termux_controle.py`) : toutes les actions, les erreurs, le JSON-RPC MCP, un vrai sous-processus MCP en stdio, le serveur HTTP et la page web.
-- La page web s'affiche et ses appels `/api/etat` et `/api/action` répondent (en simulation).
+- La page web a été ouverte dans un vrai navigateur (sur ordinateur, en mode simulation) : elle s'affiche bien, avec la batterie à 82 %, le Wi-Fi de démo et les boutons visibles.
+- Le dépôt GitHub a été cloné dans un dossier neuf, puis les 50 tests et le serveur MCP ont tourné depuis ce clone.
 
 Pas testable sans vrai téléphone Android + Termux + Termux:API :
 
