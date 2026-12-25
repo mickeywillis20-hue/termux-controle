@@ -9,11 +9,17 @@
 2. Un serveur MCP (JSON-RPC sur l'entrée/sortie standard) pour Freebuff :
        python termux_controle.py mcp
 
+3. Un accès public protégé par jeton, via un tunnel cloudflared :
+       python termux_controle.py public
+   (URL https://xxxx.trycloudflare.com/mcp + jeton à coller dans Freebuff)
+   pour revoir le jeton : python termux_controle.py jeton
+
 Fichiers du projet (à garder dans le même dossier) :
 - termux_controle.py : ce lanceur + toutes les actions et la simulation
 - page.html : la page web (bleus pastel, gros boutons)
-- web_termux.py : le petit serveur HTTP qui sert la page (mode web)
-- mcp_termux.py : le serveur MCP pour Freebuff (mode mcp)
+- web_termux.py : serveur HTTP local : page, API et MCP Streamable HTTP (/mcp)
+- mcp_termux.py : les outils MCP et JSON-RPC pour Freebuff (stdio)
+- public_termux.py : jeton secret (~/.termux-controle-token) + tunnel cloudflared
 
 Aucune dépendance externe : Python 3 et le paquet termux-api suffisent.
 Pas de root. Les commandes viennent de termux-api (Termux:API) et de
@@ -35,9 +41,13 @@ from pathlib import Path
 if __name__ == "__main__" and "termux_controle" not in sys.modules:
     sys.modules["termux_controle"] = sys.modules[__name__]
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 BASE_DIR = Path(__file__).resolve().parent
 PORT_DEFAUT = 8081
+
+# Limites de sécurité pour la commande shell (page web et outil MCP termux_shell).
+LONGUEUR_MAX_SHELL = 500
+DELAI_MAX_SHELL = 60
 
 MESSAGE_API = (
     "L'appli Termux:API n'est pas installée ou ne répond pas.\n"
@@ -569,11 +579,15 @@ def action_shell(params=None):
     commande = str(params.get("commande") or "").strip()
     if not commande:
         raise ErreurTermux("Écris une commande à lancer (par exemple : uname -a).")
+    if len(commande) > LONGUEUR_MAX_SHELL:
+        raise ErreurTermux(
+            f"Commande trop longue ({len(commande)} caractères). Maximum : {LONGUEUR_MAX_SHELL}."
+        )
     try:
         delai = int(params.get("delai_s", 30))
     except (TypeError, ValueError):
         delai = 30
-    delai = max(1, min(delai, 120))
+    delai = max(1, min(delai, DELAI_MAX_SHELL))
     code, sortie, erreur = _executeur_actif(
         ["sh", "-c", commande], timeout=delai, cwd=str(Path.home())
     )
@@ -655,6 +669,12 @@ def main(argv=None):
     web.add_argument("--simulation", action="store_true", help="Mode démo : rien n'est envoyé au téléphone.")
     mcp = sous.add_parser("mcp", help="Lancer le serveur MCP sur l'entrée/sortie standard (pour Freebuff).")
     mcp.add_argument("--simulation", action="store_true", help="Mode démo : rien n'est envoyé au téléphone.")
+    public = sous.add_parser("public", help="Serveur protégé par jeton + tunnel cloudflared (URL /mcp pour Freebuff).")
+    public.add_argument("--port", type=int, default=PORT_DEFAUT, help="Port local d'écoute (8081 par défaut).")
+    public.add_argument("--simulation", action="store_true", help="Mode démo : rien n'est envoyé au téléphone.")
+    public.add_argument("--nouveau-jeton", action="store_true", help="Régénérer le jeton secret avant de démarrer.")
+    jeton = sous.add_parser("jeton", help="Afficher le jeton secret du mode public.")
+    jeton.add_argument("--nouveau", action="store_true", help="Régénérer le jeton secret.")
 
     args = parseur.parse_args(argv)
 
@@ -673,6 +693,12 @@ def main(argv=None):
         from mcp_termux import servir_mcp
         servir_mcp()
         return 0
+    if args.commande == "public":
+        from public_termux import servir_public
+        return servir_public(port=args.port, nouveau_jeton=args.nouveau_jeton)
+    if args.commande == "jeton":
+        from public_termux import commande_jeton
+        return commande_jeton(nouveau=args.nouveau)
     parseur.print_help()
     return 0
 
