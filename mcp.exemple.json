@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "termux-controle": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["/data/data/com.termux/files/home/termux-controle/termux_controle.py", "mcp"]
+    }
+  }
+}
