@@ -1,10 +1,11 @@
 # Termux Contrôle 🎛️
 
-Salut Julu ! Ce projet, c'est un seul point d'entrée Python (`termux_controle.py`) qui fait trois choses avec le même code :
+Salut Julu ! Ce projet, c'est un seul point d'entrée Python (`termux_controle.py`) qui fait plusieurs choses avec le même code :
 
 1. **Une page web de contrôle** servie par Termux, à ouvrir dans le navigateur du téléphone (`http://127.0.0.1:8081`). Tu as de gros boutons bleus pastel : batterie, Wi-Fi, volume, mode sonnerie, lampe torche, vibration, notification de test, toast, presse-papier, ouvrir une URL, tes scripts maison et une commande shell simple.
 2. **Un serveur MCP local** (JSON-RPC sur l'entrée/sortie standard) pour Freebuff sur l'ordinateur / la CLI.
 3. **Un mode public protégé par jeton** : le même serveur MCP exposé sur `/mcp` en Streamable HTTP, ouvert sur internet par un tunnel cloudflared, pour l'ajouter dans Freebuff (l'appli) via **More → Integrations → Custom MCP**.
+4. **Un diagnostic** : `python termux_controle.py diagnostic` vérifie le jeton, le serveur local et le tunnel, puis réaffiche l'URL et le jeton à coller dans Freebuff.
 
 Pas de root. Pas de dépendances Python à installer. Que du Python 3, les commandes `termux-api` et (pour le mode public) `cloudflared`.
 
@@ -12,14 +13,14 @@ Pas de root. Pas de dépendances Python à installer. Que du Python 3, les comma
 
 | Fichier | Rôle |
 | --- | --- |
-| `termux_controle.py` | Le lanceur unique : `web`, `mcp`, `public` ou `jeton`, plus toutes les actions et le mode simulation |
+| `termux_controle.py` | Le lanceur unique : `web`, `mcp`, `public`, `jeton` ou `diagnostic`, plus toutes les actions et le mode simulation |
 | `page.html` | La page web (bleus pastel, gros boutons) |
 | `web_termux.py` | Serveur HTTP local : page, API et MCP Streamable HTTP (`/mcp`) protégé par jeton |
 | `mcp_termux.py` | Les 13 outils MCP et JSON-RPC pour Freebuff (stdio) |
-| `public_termux.py` | Jeton secret (`~/.termux-controle-token`) + tunnel cloudflared |
+| `public_termux.py` | Jeton secret (`~/.termux-controle-token`), tunnel cloudflared et commande `diagnostic` |
 | `shortcuts/Controle.sh` | Raccourci Termux:Widget pour lancer le mode public d'un appui |
 | `mcp.exemple.json` | La config MCP stdio prête à copier |
-| `tests/` | Les tests hors téléphone (simulations) |
+| `tests/` | Les tests hors téléphone (simulations), dont `tests/test_diagnostic.py` |
 
 Garde tous ces fichiers dans le même dossier : `termux_controle.py` charge les autres à côté de lui.
 
@@ -208,7 +209,7 @@ Au premier lancement, un jeton secret long est créé et rangé dans `~/.termux-
 
 Garde ce terminal ouvert : c'est lui qui fait tourner le tunnel. `Ctrl+C` l'arrête.
 
-> **L'URL change à chaque redémarrage du tunnel.** Il faudra la recoller dans Freebuff à chaque fois (sauf si tu prends plus tard un tunnel nommé avec ton propre domaine, par exemple avec ton compte Cloudflare). Le jeton, lui, ne change pas.
+> **L'URL change à chaque redémarrage du tunnel.** Il faudra la recliquer dans Freebuff à chaque fois (sauf si tu prends plus tard un tunnel nommé avec ton propre domaine, par exemple avec ton compte Cloudflare). Le jeton, lui, ne change pas.
 
 Commandes utiles :
 
@@ -217,9 +218,28 @@ python termux_controle.py jeton              # réafficher le jeton
 python termux_controle.py jeton --nouveau    # générer un nouveau jeton (l'ancien ne marche plus)
 python termux_controle.py public --nouveau-jeton   # idem, puis démarrer le tunnel
 python termux_controle.py public --port 8082 # changer le port local
+python termux_controle.py diagnostic         # tout vérifier (dans un second onglet Termux)
 ```
 
-### 5.3 Le raccourci widget Termux (un appui)
+### 5.3 Tout vérifier : le diagnostic
+
+Si tu as un doute (URL, jeton, serveur, tunnel), ouvre un **second onglet Termux** (garde `public` ouvert dans le premier) et lance :
+
+```bash
+cd ~/termux-controle
+python termux_controle.py diagnostic
+```
+
+Il vérifie et affiche, avec `[OK]` ou `[KO]` et la marche à suivre :
+
+- le **jeton** (`~/.termux-controle-token`, droits 600) ;
+- le **serveur local** (`http://127.0.0.1:8081`) : la page web répond, `/mcp` refuse sans jeton (401) et accepte avec (13 outils) ;
+- le **tunnel** : `cloudflared` tourne, et l'URL `https://….trycloudflare.com/mcp` répond avec le jeton et donne les 13 outils ;
+- `Termux:API` : les commandes `termux-*` sont présentes.
+
+À la fin, il affiche en clair ce qu'il faut coller dans Freebuff : **URL du serveur MCP** et **Jeton (Bearer)**. Le mode `public` note l'URL du tunnel dans `~/.termux-controle-tunnel` (effacé à l'arrêt) ; pour tester une URL précise : `python termux_controle.py diagnostic --url https://xxxx.trycloudflare.com`.
+
+### 5.4 Le raccourci widget Termux (un appui)
 
 1. Installe **Termux:Widget** depuis F-Droid.
 2. Copie le raccourci :
@@ -232,7 +252,7 @@ chmod +x ~/.shortcuts/Controle.sh
 
 3. Ajoute le widget Termux:Widget sur l'écran d'accueil et choisis **Controle**. Un appui lance `python termux_controle.py public` et affiche l'URL + le jeton.
 
-### 5.4 Dans Freebuff (l'appli)
+### 5.5 Dans Freebuff (l'appli)
 
 1. Ouvre Freebuff, puis **More → Integrations**.
 2. Choisis **Custom MCP** (parfois appelé « Add custom MCP »). Sur mobile, si tu ne vois qu'une barre de recherche, ouvre Freebuff sur le site web : More → Integrations → Custom MCP.
@@ -243,9 +263,9 @@ chmod +x ~/.shortcuts/Controle.sh
 7. Coche ceux que tu autorises (tu peux tout cocher, ou laisser `termux_shell` de côté si tu veux être prudent) puis valide (**Enable selected tools** / **Approuver**).
 8. Dans un chat, demande par exemple : **« lis la batterie de mon téléphone »**, ou « mets mon téléphone en vibreur », « affiche un toast Bonjour Julu », « lis ce qu'il y a dans le presse-papier ».
 
-Si Freebuff dit « Custom MCP does not connect » : vérifie que Termux tourne toujours (le tunnel), que l'URL est exactement celle affichée et finit par `/mcp`, et que le jeton est le bon (`python termux_controle.py jeton`). Si l'URL affichée par Freebuff dans l'erreur n'est pas celle de Termux, c'est que le tunnel a redémarré : remets la nouvelle URL.
+Si Freebuff dit « Custom MCP does not connect » : vérifie que Termux tourne toujours (le tunnel), que l'URL est exactement celle affichée et finit par `/mcp`, et que le jeton est le bon (`python termux_controle.py jeton`). Si l'URL affichée par Freebuff dans l'erreur n'est pas celle de Termux, c'est que le tunnel a redémarré : remets la nouvelle URL. En cas de doute, lance `python termux_controle.py diagnostic` dans un second onglet Termux.
 
-### 5.5 Détails techniques (pour les curieux)
+### 5.6 Détails techniques (pour les curieux)
 
 - Endpoint : `POST /mcp` sur le serveur HTTP local (port 8081). Transport **MCP Streamable HTTP** : chaque message est un POST JSON-RPC 2.0, la réponse est du JSON (`application/json`). Pas de flux SSE permanent nécessaire : `GET /mcp` répond 405 avec `Allow: POST`, ce qui est permis par la spécification. Les lots JSON-RPC (`[ … ]`) sont acceptés, les notifications répondent 202 sans corps.
 - Méthodes gérées : `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`. Les 13 outils sont exactement les mêmes qu'en mode stdio.
@@ -256,7 +276,7 @@ Si Freebuff dit « Custom MCP does not connect » : vérifie que Termux tourne t
 ## 6. Sécurité — à lire avant d'ouvrir le tunnel
 
 - **Qui a l'URL ET le jeton peut lancer des commandes shell sur ton téléphone** (outil `termux_shell`), lire ton presse-papier, ouvrir des URL, etc. Ne partage ni l'URL ni le jeton. Ne les mets pas dans un chat, une capture d'écran ou un fichier public.
-- Le jeton est dans `~/.termux-controle-token` avec les droits 600 (lisible seulement par toi). Il n'est jamais écrit dans les logs du serveur (seule la ligne de requête est journalisée, pas l'en-tête `Authorization`). Il n'apparaît que dans l'encadré du mode public et avec la commande `jeton`, quand tu le demandes.
+- Le jeton est dans `~/.termux-controle-token` avec les droits 600 (lisible seulement par toi). Il n'est jamais écrit dans les logs du serveur (seule la ligne de requête est journalisée, pas l'en-tête `Authorization`). Il n'apparaît que dans l'encadré du mode public, avec la commande `jeton` et avec `diagnostic`, quand tu le demandes.
 - Limites de `termux_shell` : **500 caractères maximum** par commande et **60 secondes maximum** par commande (réglables dans `termux_controle.py` : `LONGUEUR_MAX_SHELL`, `DELAI_MAX_SHELL`). Les sorties sont coupées au-delà de 8 000 caractères.
 - **Quand tu n'utilises plus Freebuff : `Ctrl+C` dans Termux pour fermer le tunnel** (le serveur local s'arrête aussi). L'URL trycloudflare ne répond alors plus.
 - En cas de doute (jeton montré par erreur, téléphone prêté) : `python termux_controle.py jeton --nouveau`, puis remets le nouveau jeton dans Freebuff (l'ancien est refusé immédiatement).
@@ -286,11 +306,12 @@ Le mode `--simulation` (ou la variable `TERMUX_CONTROLE_SIMULATION=1`) fabrique 
 
 Testé sur machine Linux (sans téléphone), avec des simulations :
 
-- La syntaxe Python et les 79 tests (`tests/test_termux_controle.py` et `tests/test_public.py`) : toutes les actions, les erreurs, le JSON-RPC MCP stdio, un vrai sous-processus MCP en stdio, le serveur HTTP et la page web.
+- La syntaxe Python et les 89 tests (`tests/test_termux_controle.py`, `tests/test_public.py` et `tests/test_diagnostic.py`) : toutes les actions, les erreurs, le JSON-RPC MCP stdio, un vrai sous-processus MCP en stdio, le serveur HTTP et la page web.
 - Le transport MCP Streamable HTTP `/mcp` avec un vrai client HTTP : `initialize`, `notifications/initialized` (202), `tools/list` (13 outils), `tools/call` (`termux_batterie` → « 82 % », `termux_toast`), lot JSON-RPC, JSON invalide, `GET`/`DELETE` → 405, outil inconnu.
 - L'authentification : 401 sans jeton, 401 avec un mauvais jeton ou un en-tête mal formé, 200 avec `Authorization: Bearer <jeton>` ; `/api/etat` accepté en local et refusé (401) depuis un hôte public sans jeton.
 - Le jeton : création dans un dossier temporaire, droits 600, stabilité, régénération, commande `jeton`.
 - Le mode `public` de bout en bout avec un **faux cloudflared** : lancement de `python termux_controle.py public`, URL `https://….trycloudflare.com/mcp` lue et affichée, jeton affiché, serveur local réellement joignable sur `/mcp` avec le jeton, arrêt propre par Ctrl+C (SIGINT).
+- La commande `diagnostic` : cas « tout est prêt » (serveur local réel + tunnel simulé vers ce même serveur), serveur absent, tunnel mort, URL passée en `--url`, URL invalide, fichier de tunnel absent, jeton du serveur différent du fichier, et lancement par la ligne de commande (code retour 0 ou 1). Le mode `public` note bien l'URL du tunnel dans `~/.termux-controle-tunnel` puis l'efface à l'arrêt.
 - Limites de `termux_shell` : commande trop longue refusée, délai plafonné à 60 s, commande à la limite acceptée.
 - La page web a été ouverte dans un vrai navigateur (sur ordinateur, en mode simulation) lors de l'étape précédente : elle s'affiche bien.
 
@@ -313,7 +334,7 @@ Pas testable ici, **à vérifier sur le téléphone** :
 | `cloudflared n'est pas installé` | `pkg install cloudflared`, puis relance `python termux_controle.py public` |
 | Le tunnel n'affiche pas d'URL | Vérifie la connexion internet, relance la commande ; le message d'erreur français te dit quoi faire |
 | Freebuff répond 401 / jeton refusé | Recopie le jeton avec `python termux_controle.py jeton` (attention aux espaces), et vérifie qu'il n'a pas été régénéré |
-| Freebuff n'arrive pas à joindre le serveur | Termux doit rester ouvert sur `public` ; l'URL change à chaque redémarrage, remets celle affichée en entier avec `/mcp` à la fin |
+| Freebuff n'arrive pas à joindre le serveur | Termux doit rester ouvert sur `public` ; l'URL change à chaque redémarrage, remets celle affichée en entier avec `/mcp` à la fin. En cas de doute : `python termux_controle.py diagnostic` dans un second onglet Termux |
 | Le serveur MCP stdio n'apparaît pas dans Freebuff Desktop | Vérifie `~/.agents/mcp.json` (JSON valide, chemin complet du script), puis relance Freebuff |
 | Android refuse le mode sonnerie | Change le mode à la main dans les réglages ; certains téléphones bloquent `cmd audio set-ringer-mode` |
 | Un script n'est pas trouvé | Mets-le dans `~/termux-controle/scripts/` ou donne son chemin via `TERMUX_CONTROLE_SCRIPT_...` |
