@@ -14,6 +14,10 @@
    (URL https://xxxx.trycloudflare.com/mcp + jeton à coller dans Freebuff)
    pour revoir le jeton : python termux_controle.py jeton
 
+4. Un diagnostic (jeton, serveur local, tunnel), qui réaffiche l'URL et le jeton
+   à coller dans Freebuff :
+       python termux_controle.py diagnostic
+
 Fichiers du projet (à garder dans le même dossier) :
 - termux_controle.py : ce lanceur + toutes les actions et la simulation
 - page.html : la page web (bleus pastel, gros boutons)
@@ -41,7 +45,7 @@ from pathlib import Path
 if __name__ == "__main__" and "termux_controle" not in sys.modules:
     sys.modules["termux_controle"] = sys.modules[__name__]
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 BASE_DIR = Path(__file__).resolve().parent
 PORT_DEFAUT = 8081
 
@@ -675,6 +679,12 @@ def main(argv=None):
     public.add_argument("--nouveau-jeton", action="store_true", help="Régénérer le jeton secret avant de démarrer.")
     jeton = sous.add_parser("jeton", help="Afficher le jeton secret du mode public.")
     jeton.add_argument("--nouveau", action="store_true", help="Régénérer le jeton secret.")
+    diagnostic = sous.add_parser(
+        "diagnostic",
+        help="Vérifier le jeton, le serveur local et le tunnel, puis afficher quoi coller dans Freebuff.",
+    )
+    diagnostic.add_argument("--port", type=int, default=PORT_DEFAUT, help="Port local du serveur (8081 par défaut).")
+    diagnostic.add_argument("--url", default="", help="URL du tunnel à tester (https://xxxx.trycloudflare.com).")
 
     args = parseur.parse_args(argv)
 
@@ -699,6 +709,9 @@ def main(argv=None):
     if args.commande == "jeton":
         from public_termux import commande_jeton
         return commande_jeton(nouveau=args.nouveau)
+    if args.commande == "diagnostic":
+        from public_termux import commande_diagnostic
+        return commande_diagnostic(port=args.port, url=args.url or None)
     parseur.print_help()
     return 0
 
