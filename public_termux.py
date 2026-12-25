@@ -6,6 +6,7 @@
 - cloudflared ouvre une URL publique https://xxxx.trycloudflare.com qui change à chaque lancement.
 """
 
+import json
 import os
 import queue
 import re
@@ -15,6 +16,8 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import termux_controle as noyau
@@ -198,6 +201,7 @@ def servir_public(port=noyau.PORT_DEFAUT, nouveau_jeton=False):
         print("", flush=True)
         print(str(erreur), file=sys.stderr, flush=True)
         return 1
+    enregistrer_url_tunnel(url)
     afficher_public(url + "/mcp", jeton, port)
     try:
         while processus.poll() is None:
@@ -207,6 +211,7 @@ def servir_public(port=noyau.PORT_DEFAUT, nouveau_jeton=False):
         print("", flush=True)
         print("Arrêt demandé…", flush=True)
     finally:
+        effacer_url_tunnel()
         arreter_tunnel(processus)
         serveur.shutdown()
         serveur.server_close()
@@ -224,3 +229,269 @@ def commande_jeton(nouveau=False):
     print("En-tête envoyé par le client : Authorization: Bearer <jeton>")
     print("Dans Freebuff : More → Integrations → Custom MCP → champ du jeton (Bearer token).")
     return 0
+
+
+# ---------------------------------------------------------------------------
+# Diagnostic : jeton, serveur local, tunnel, et quoi coller dans Freebuff
+# ---------------------------------------------------------------------------
+
+CHEMIN_TUNNEL_NOM = ".termux-controle-tunnel"
+MESSAGE_INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
+MESSAGE_LISTE = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
+NB_OUTILS_ATTENDUS = 13
+
+
+def chemin_tunnel():
+    """Emplacement du fichier qui garde l'URL du dernier tunnel ouvert."""
+    return Path.home() / CHEMIN_TUNNEL_NOM
+
+
+def enregistrer_url_tunnel(url):
+    """Note l'URL du tunnel pour que « diagnostic » puisse la retrouver."""
+    try:
+        chemin = chemin_tunnel()
+        chemin.write_text(str(url).strip() + "\n", encoding="utf-8")
+        os.chmod(chemin, 0o600)
+    except OSError:
+        pass
+
+
+def effacer_url_tunnel():
+    try:
+        chemin_tunnel().unlink()
+    except OSError:
+        pass
+
+
+def lire_url_tunnel(chemin=None):
+    """Relit l'URL du tunnel notée par le dernier « public » (ou None)."""
+    chemin = Path(chemin) if chemin else chemin_tunnel()
+    try:
+        url = chemin.read_text(encoding="utf-8").strip().splitlines()[0].strip()
+    except (OSError, IndexError):
+        return None
+    if not MOTIF_URL_TUNNEL.fullmatch(url):
+        return None
+    return url
+
+
+def normaliser_url_tunnel(url):
+    """Enlève « /mcp » et les « / » de fin. Renvoie https://xxxx.trycloudflare.com, ou None."""
+    url = str(url or "").strip().rstrip("/")
+    if url.lower().endswith("/mcp"):
+        url = url[:-4].rstrip("/")
+    if not MOTIF_URL_TUNNEL.fullmatch(url):
+        return None
+    return url
+
+
+def _raison_reseau(erreur):
+    raison = getattr(erreur, "reason", None) or erreur
+    return str(raison) or type(erreur).__name__
+
+
+def requete_mcp(url, jeton=None, corps=None, delai=10):
+    """POST JSON sur une URL MCP. Renvoie (code_http, texte). Lève OSError si le réseau échoue."""
+    donnees = json.dumps(corps if corps is not None else {}).encode("utf-8")
+    requete = urllib.request.Request(url, data=donnees, method="POST")
+    requete.add_header("Content-Type", "application/json")
+    requete.add_header("Accept", "application/json, text/event-stream")
+    if jeton:
+        requete.add_header("Authorization", "Bearer " + str(jeton))
+    try:
+        with urllib.request.urlopen(requete, timeout=delai) as reponse:
+            return reponse.status, reponse.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as erreur:
+        try:
+            texte = erreur.read().decode("utf-8", "replace")
+        except Exception:
+            texte = ""
+        return erreur.code, texte
+
+
+def verifier_mcp(url, jeton, delai=10):
+    """Envoie initialize puis tools/list à une adresse MCP. Renvoie (ok, nb_outils, detail)."""
+    try:
+        code, texte = requete_mcp(url, jeton=jeton, corps=MESSAGE_INIT, delai=delai)
+    except OSError as erreur:
+        return False, 0, "pas de réponse (" + _raison_reseau(erreur) + ")"
+    if code == 401:
+        return False, 0, "jeton refusé (401)"
+    if code != 200:
+        return False, 0, f"réponse inattendue (code {code})"
+    try:
+        nom = json.loads(texte)["result"]["serverInfo"]["name"]
+    except (ValueError, KeyError, TypeError):
+        return False, 0, "réponse initialize illisible"
+    if nom != "termux-controle":
+        return False, 0, f"le serveur s'appelle « {nom} », pas « termux-controle »"
+    try:
+        code, texte = requete_mcp(url, jeton=jeton, corps=MESSAGE_LISTE, delai=delai)
+    except OSError as erreur:
+        return False, 0, "tools/list : pas de réponse (" + _raison_reseau(erreur) + ")"
+    if code == 401:
+        return False, 0, "jeton refusé (401)"
+    if code != 200:
+        return False, 0, f"tools/list : code {code}"
+    try:
+        outils = json.loads(texte)["result"]["tools"]
+    except (ValueError, KeyError, TypeError):
+        return False, 0, "tools/list : réponse illisible"
+    if not isinstance(outils, list) or not outils:
+        return False, 0, "tools/list : aucun outil renvoyé"
+    return True, len(outils), ""
+
+
+def cloudflared_en_cours():
+    """Renvoie True si un processus cloudflared tourne, False sinon, None si on ne peut pas savoir."""
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return None
+    try:
+        entrees = list(proc.iterdir())
+    except OSError:
+        return None
+    for entree in entrees:
+        if not entree.name.isdigit():
+            continue
+        try:
+            cmdline = (entree / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", "replace")
+        except OSError:
+            continue
+        if "cloudflared" in cmdline:
+            return True
+    return False
+
+
+def commande_diagnostic(port=noyau.PORT_DEFAUT, url=None):
+    """Commande « diagnostic » : vérifie jeton, serveur local et tunnel, puis donne quoi coller."""
+    print("", flush=True)
+    print("============================================================", flush=True)
+    print("  Termux Contrôle — diagnostic", flush=True)
+    print("============================================================", flush=True)
+    print("À lancer dans un second onglet Termux, pendant que « public » tourne.", flush=True)
+    problemes = []
+
+    # 1) Jeton
+    chemin = chemin_jeton()
+    existait = chemin.is_file()
+    jeton = lire_ou_creer_jeton()
+    if existait:
+        print(f"[OK] Jeton : {chemin} trouvé (droits 600).", flush=True)
+    else:
+        print(f"[OK] Jeton : {chemin} absent, il vient d'être créé (droits 600).", flush=True)
+
+    # 2) Serveur local
+    base_locale = f"http://127.0.0.1:{port}"
+    local_ok = False
+    try:
+        with urllib.request.urlopen(base_locale + "/", timeout=5) as reponse:
+            page = reponse.read().decode("utf-8", "replace")
+            code_page = reponse.status
+    except urllib.error.HTTPError as erreur:
+        code_page = erreur.code
+        page = ""
+    except (urllib.error.URLError, OSError):
+        code_page = None
+        page = ""
+    if code_page == 200 and "Termux" in page:
+        print(f"[OK] Serveur local : {base_locale} répond (page web OK).", flush=True)
+        local_ok = True
+    elif code_page is None:
+        print(f"[KO] Serveur local : rien ne répond sur {base_locale}.", flush=True)
+        problemes.append("serveur")
+    else:
+        print(f"[KO] Serveur local : {base_locale} répond code {code_page}, ce n'est pas la page de Termux Contrôle.", flush=True)
+        problemes.append("serveur")
+    if not local_ok:
+        print("     → Lance d'abord « python termux_controle.py public » dans un onglet,", flush=True)
+        print("       puis relance ce diagnostic dans un autre onglet.", flush=True)
+
+    # 3) MCP local et protection par jeton
+    if local_ok:
+        try:
+            code, _ = requete_mcp(base_locale + "/mcp", jeton=None, corps=MESSAGE_INIT, delai=5)
+            if code == 401:
+                print("[OK] Protection : /mcp sans jeton répond 401 (accès refusé).", flush=True)
+            else:
+                print(f"[KO] Protection : /mcp sans jeton répond {code} au lieu de 401.", flush=True)
+                problemes.append("protection")
+        except OSError as erreur:
+            print(f"[KO] Protection : test sans jeton impossible ({_raison_reseau(erreur)}).", flush=True)
+            problemes.append("protection")
+        ok, nb, detail = verifier_mcp(base_locale + "/mcp", jeton, delai=8)
+        if ok and nb == NB_OUTILS_ATTENDUS:
+            print(f"[OK] MCP local : jeton accepté, {nb} outils listés.", flush=True)
+        elif ok:
+            print(f"[KO] MCP local : jeton accepté, mais {nb} outils au lieu de {NB_OUTILS_ATTENDUS}.", flush=True)
+            problemes.append("mcp")
+        else:
+            print(f"[KO] MCP local : échec — {detail}.", flush=True)
+            problemes.append("mcp")
+            if detail.startswith("jeton refusé"):
+                print("     → Le serveur qui tourne n'utilise pas le même jeton que le fichier.", flush=True)
+                print("       Ferme-le (Ctrl+C) et relance : python termux_controle.py public", flush=True)
+
+    # 4) Tunnel
+    base = normaliser_url_tunnel(url) if url else lire_url_tunnel()
+    tunnel_ok = False
+    if not base:
+        if url:
+            print(f"[KO] Tunnel : « {url} » n'est pas une adresse https://….trycloudflare.com.", flush=True)
+        else:
+            print("[KO] Tunnel : aucune URL de tunnel enregistrée (le mode public n'a pas encore tourné).", flush=True)
+        problemes.append("tunnel")
+        if cloudflared_en_cours():
+            print("     → cloudflared tourne, mais son URL n'est pas notée.", flush=True)
+            print("       Relance « python termux_controle.py public » pour qu'elle soit enregistrée.", flush=True)
+        elif not url:
+            print("     → Dans un autre onglet Termux : python termux_controle.py public", flush=True)
+    else:
+        ok, nb, detail = verifier_mcp(base + "/mcp", jeton, delai=15)
+        if ok and nb == NB_OUTILS_ATTENDUS:
+            print(f"[OK] Tunnel : {base}/mcp répond (jeton accepté, {nb} outils).", flush=True)
+            tunnel_ok = True
+        elif ok:
+            print(f"[KO] Tunnel : {base}/mcp répond, mais {nb} outils au lieu de {NB_OUTILS_ATTENDUS}.", flush=True)
+            problemes.append("tunnel")
+        else:
+            print(f"[KO] Tunnel : {base}/mcp ne répond pas : {detail}.", flush=True)
+            problemes.append("tunnel")
+            if detail.startswith("jeton refusé"):
+                print("     → Jeton refusé par le serveur : relance « public » pour qu'il utilise le jeton du fichier.", flush=True)
+            elif cloudflared_en_cours():
+                print("     → cloudflared tourne, mais cette URL ne répond pas : elle vient d'un ancien lancement.", flush=True)
+                print("       Relance « python termux_controle.py public » et remets la nouvelle URL dans Freebuff.", flush=True)
+            else:
+                print("     → cloudflared ne tourne pas ici. Dans un autre onglet Termux : python termux_controle.py public", flush=True)
+
+    # 5) Termux:API (bonus)
+    if not noyau.SIMULATION:
+        manquantes = [commande for commande in noyau.COMMANDES_TERMUX if not noyau._commande_presente(commande)]
+        if manquantes:
+            print("[KO] Termux:API : commandes introuvables : " + ", ".join(manquantes) + ".", flush=True)
+            print("     → pkg install termux-api (et l'appli Termux:API depuis F-Droid).", flush=True)
+            problemes.append("termux-api")
+        else:
+            print(f"[OK] Termux:API : les {len(noyau.COMMANDES_TERMUX)} commandes sont là.", flush=True)
+    else:
+        print("[i]  Mode simulation actif : les commandes Termux:API ne sont pas vérifiées.", flush=True)
+
+    # 6) Ce qu'il faut coller dans Freebuff
+    print("", flush=True)
+    if problemes:
+        print("Résultat : il reste des points à corriger (lignes [KO] ci-dessus).", flush=True)
+    else:
+        print("Résultat : tout est prêt pour Freebuff.", flush=True)
+    print("", flush=True)
+    print("À coller dans Freebuff : More → Integrations → Custom MCP", flush=True)
+    if tunnel_ok:
+        print("  URL du serveur MCP : " + base + "/mcp", flush=True)
+    elif base:
+        print("  URL du serveur MCP : " + base + "/mcp   (attention : ne répond pas pour l'instant)", flush=True)
+    else:
+        print("  URL du serveur MCP : (aucune URL de tunnel active)", flush=True)
+    print("  Jeton (Bearer)     : " + jeton, flush=True)
+    print("  Puis : Review tools → approuve les 13 outils → demande « lis la batterie de mon téléphone ».", flush=True)
+    print("", flush=True)
+    return 1 if problemes else 0
