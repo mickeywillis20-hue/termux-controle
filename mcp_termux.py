@@ -183,6 +183,319 @@ OUTILS_MCP = [
         "action": "verifier",
         "params": lambda a: {},
     },
+    {
+        "name": "termux_infos_appareil",
+        "description": "Lire les informations du téléphone : marque, modèle, version Android et niveau d'API.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "action": "infos_appareil",
+        "params": lambda a: {},
+    },
+    {
+        "name": "termux_stockage",
+        "description": "Lire l'espace de stockage du téléphone : espace total, utilisé et libre.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "action": "stockage",
+        "params": lambda a: {},
+    },
+    {
+        "name": "termux_luminosite",
+        "description": "Lire la luminosité de l'écran, ou la régler avec une valeur entre 0 et 255.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "valeur": {"type": "integer", "minimum": 0, "maximum": 255, "description": "Nouvelle luminosité entre 0 et 255. Sans valeur : lit la luminosité actuelle."}
+            },
+            "additionalProperties": False,
+        },
+        "action": "luminosite",
+        "params": lambda a: {"valeur": a.get("valeur")},
+    },
+    {
+        "name": "termux_localisation",
+        "description": "Lire la position du téléphone (latitude, longitude, précision) avec le fournisseur network, gps ou passive.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "fournisseur": {"type": "string", "enum": ["network", "gps", "passive"], "description": "Méthode de localisation (network par défaut)."}
+            },
+            "additionalProperties": False,
+        },
+        "action": "localisation",
+        "params": lambda a: {"fournisseur": a.get("fournisseur")},
+    },
+    {
+        "name": "termux_capteurs",
+        "description": "Lister les capteurs du téléphone (accéléromètre, gyroscope, lumière…), ou lire une mesure d'un capteur avec son nom.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "nom": {"type": "string", "description": "Nom du capteur à lire, par exemple accelerometer. Sans nom : liste les capteurs."}
+            },
+            "additionalProperties": False,
+        },
+        "action": "capteurs",
+        "params": lambda a: {"nom": a.get("nom")},
+    },
+    {
+        "name": "termux_notifications",
+        "description": "Lire les notifications actuellement affichées sur le téléphone (titre, texte, application).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "limite": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Nombre maximum de notifications (20 par défaut)."}
+            },
+            "additionalProperties": False,
+        },
+        "action": "notifications",
+        "params": lambda a: {"limite": a.get("limite", 20)},
+    },
+    {
+        "name": "termux_applications",
+        "description": "Lister les applications installées sur le téléphone (noms de paquets), avec un filtre facultatif.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "filtre": {"type": "string", "description": "Texte à chercher dans le nom du paquet, par exemple chrome."}
+            },
+            "additionalProperties": False,
+        },
+        "action": "applications",
+        "params": lambda a: {"filtre": a.get("filtre")},
+    },
+    {
+        "name": "termux_sms",
+        "description": "Lire les derniers SMS reçus sur le téléphone (expéditeur, date, texte).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "limite": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Nombre maximum de SMS (10 par défaut)."}
+            },
+            "additionalProperties": False,
+        },
+        "action": "sms",
+        "params": lambda a: {"limite": a.get("limite", 10)},
+    },
+    {
+        "name": "termux_contacts",
+        "description": "Lire ou chercher dans les contacts du téléphone (nom et numéro), avec un filtre facultatif.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "filtre": {"type": "string", "description": "Texte à chercher dans le nom ou le numéro."},
+                "limite": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Nombre maximum de contacts (50 par défaut)."}
+            },
+            "additionalProperties": False,
+        },
+        "action": "contacts",
+        "params": lambda a: {"filtre": a.get("filtre"), "limite": a.get("limite", 50)},
+    },
+    {
+        "name": "termux_journal_appels",
+        "description": "Lire les derniers appels du journal du téléphone (nom, numéro, type, date).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "limite": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Nombre maximum d'appels (10 par défaut)."}
+            },
+            "additionalProperties": False,
+        },
+        "action": "journal_appels",
+        "params": lambda a: {"limite": a.get("limite", 10)},
+    },
+    {
+        "name": "termux_lister_fichiers",
+        "description": "Lister les fichiers et dossiers d'un dossier du téléphone (taille des fichiers, dossiers marqués d'un /).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "chemin": {"type": "string", "description": "Dossier à lister, par exemple /sdcard/Download (~ par défaut)."},
+                "cacher": {"type": "boolean", "description": "Afficher aussi les fichiers cachés qui commencent par un point."}
+            },
+            "additionalProperties": False,
+        },
+        "action": "lister_fichiers",
+        "params": lambda a: {"chemin": a.get("chemin"), "cacher": a.get("cacher", False)},
+    },
+    {
+        "name": "termux_lire_fichier",
+        "description": "Lire le contenu texte d'un fichier du téléphone, avec le numéro de ligne de début et le nombre de lignes à lire.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "chemin": {"type": "string", "description": "Chemin complet du fichier à lire."},
+                "debut": {"type": "integer", "minimum": 1, "description": "Première ligne à lire (1 par défaut)."},
+                "limite_lignes": {"type": "integer", "minimum": 1, "maximum": 2000, "description": "Nombre maximum de lignes (200 par défaut)."}
+            },
+            "required": ["chemin"],
+            "additionalProperties": False,
+        },
+        "action": "lire_fichier",
+        "params": lambda a: {"chemin": a.get("chemin"), "debut": a.get("debut", 1), "limite_lignes": a.get("limite_lignes", 200)},
+    },
+    {
+        "name": "termux_ecrire_fichier",
+        "description": "Écrire un texte dans un fichier du téléphone, ou l'ajouter à la fin du fichier avec ajouter=true. Crée le dossier parent si besoin.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "chemin": {"type": "string", "description": "Chemin complet du fichier à écrire."},
+                "contenu": {"type": "string", "description": "Texte à écrire dans le fichier."},
+                "ajouter": {"type": "boolean", "description": "true pour ajouter à la fin du fichier au lieu de remplacer son contenu."}
+            },
+            "required": ["chemin", "contenu"],
+            "additionalProperties": False,
+        },
+        "action": "ecrire_fichier",
+        "params": lambda a: {"chemin": a.get("chemin"), "contenu": a.get("contenu"), "ajouter": a.get("ajouter", False)},
+    },
+    {
+        "name": "termux_chercher_fichiers",
+        "description": "Chercher des fichiers par leur nom dans un dossier du téléphone, et aussi dans leur contenu avec dans_contenu=true.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "terme": {"type": "string", "description": "Texte à chercher dans les noms de fichiers (ou dans leur contenu)."},
+                "dossier": {"type": "string", "description": "Dossier de départ de la recherche (~ par défaut)."},
+                "dans_contenu": {"type": "boolean", "description": "true pour chercher aussi dans le texte des fichiers."},
+                "max": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Nombre maximum de résultats (50 par défaut)."}
+            },
+            "required": ["terme"],
+            "additionalProperties": False,
+        },
+        "action": "chercher_fichiers",
+        "params": lambda a: {"terme": a.get("terme"), "dossier": a.get("dossier"), "dans_contenu": a.get("dans_contenu", False), "max": a.get("max", 50)},
+    },
+    {
+        "name": "termux_toucher",
+        "description": "Toucher l'écran du téléphone aux coordonnées x et y (en pixels).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "integer", "minimum": 0, "description": "Position horizontale en pixels."},
+                "y": {"type": "integer", "minimum": 0, "description": "Position verticale en pixels."}
+            },
+            "required": ["x", "y"],
+            "additionalProperties": False,
+        },
+        "action": "toucher",
+        "params": lambda a: {"x": a.get("x"), "y": a.get("y")},
+    },
+    {
+        "name": "termux_glisser",
+        "description": "Glisser le doigt sur l'écran du téléphone d'un point (x1, y1) vers un point (x2, y2).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "x1": {"type": "integer", "minimum": 0, "description": "Position horizontale de départ."},
+                "y1": {"type": "integer", "minimum": 0, "description": "Position verticale de départ."},
+                "x2": {"type": "integer", "minimum": 0, "description": "Position horizontale d'arrivée."},
+                "y2": {"type": "integer", "minimum": 0, "description": "Position verticale d'arrivée."},
+                "duree_ms": {"type": "integer", "minimum": 50, "maximum": 10000, "description": "Durée du glissement en millisecondes (300 par défaut)."}
+            },
+            "required": ["x1", "y1", "x2", "y2"],
+            "additionalProperties": False,
+        },
+        "action": "glisser",
+        "params": lambda a: {"x1": a.get("x1"), "y1": a.get("y1"), "x2": a.get("x2"), "y2": a.get("y2"), "duree_ms": a.get("duree_ms", 300)},
+    },
+    {
+        "name": "termux_saisir_texte",
+        "description": "Taper un texte dans le champ actif du téléphone. Avec valider=true, appuie sur Entrée après le texte.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "texte": {"type": "string", "description": "Texte à taper."},
+                "valider": {"type": "boolean", "description": "true pour appuyer sur Entrée après la saisie."}
+            },
+            "required": ["texte"],
+            "additionalProperties": False,
+        },
+        "action": "saisir_texte",
+        "params": lambda a: {"texte": a.get("texte"), "valider": a.get("valider", False)},
+    },
+    {
+        "name": "termux_touche",
+        "description": "Appuyer sur une touche du téléphone : retour, accueil, recentes, entree, supprimer, volume_plus, volume_moins, power ou recherche.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "touche": {"type": "string", "enum": ["retour", "accueil", "recentes", "entree", "supprimer", "volume_plus", "volume_moins", "power", "recherche"], "description": "Touche à presser."}
+            },
+            "required": ["touche"],
+            "additionalProperties": False,
+        },
+        "action": "touche",
+        "params": lambda a: {"touche": a.get("touche")},
+    },
+    {
+        "name": "termux_capture_ecran",
+        "description": "Prendre une capture d'écran du téléphone et l'enregistrer dans un fichier PNG.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "chemin": {"type": "string", "description": "Fichier PNG à créer (dans ~ par défaut)."}
+            },
+            "additionalProperties": False,
+        },
+        "action": "capture_ecran",
+        "params": lambda a: {"chemin": a.get("chemin")},
+    },
+    {
+        "name": "termux_photo",
+        "description": "Prendre une photo avec la caméra du téléphone et l'enregistrer dans un fichier JPEG.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "camera": {"type": "integer", "minimum": 0, "maximum": 20, "description": "Numéro de caméra (0 = arrière, 1 = avant en général)."},
+                "chemin": {"type": "string", "description": "Fichier JPEG à créer (dans ~ par défaut)."}
+            },
+            "additionalProperties": False,
+        },
+        "action": "photo",
+        "params": lambda a: {"camera": a.get("camera", 0), "chemin": a.get("chemin")},
+    },
+    {
+        "name": "termux_ouvrir_app",
+        "description": "Ouvrir une application installée sur le téléphone avec son nom de paquet, par exemple com.android.chrome.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "paquet": {"type": "string", "description": "Nom du paquet de l'application, par exemple com.termux."}
+            },
+            "required": ["paquet"],
+            "additionalProperties": False,
+        },
+        "action": "ouvrir_app",
+        "params": lambda a: {"paquet": a.get("paquet")},
+    },
+    {
+        "name": "termux_media",
+        "description": "Contrôler le lecteur média du téléphone : play, pause, stop ou info (état du lecteur).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "commande": {"type": "string", "enum": ["play", "pause", "stop", "info"], "description": "Commande à envoyer au lecteur média."}
+            },
+            "additionalProperties": False,
+        },
+        "action": "media",
+        "params": lambda a: {"commande": a.get("commande", "info")},
+    },
+    {
+        "name": "termux_parler",
+        "description": "Faire lire un texte à voix haute par la synthèse vocale du téléphone.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "texte": {"type": "string", "description": "Texte à dire à voix haute."},
+                "langue": {"type": "string", "description": "Code de langue facultatif, par exemple fr."}
+            },
+            "required": ["texte"],
+            "additionalProperties": False,
+        },
+        "action": "parler",
+        "params": lambda a: {"texte": a.get("texte"), "langue": a.get("langue")},
+    },
 ]
 
 
