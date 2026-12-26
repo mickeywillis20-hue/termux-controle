@@ -1,4 +1,3 @@
-    }
 
 
 def action_stockage(_params=None):
@@ -579,7 +578,6 @@ def executer_action(nom, params=None):
         return {"ok": False, "erreur": str(erreur)}
     except Exception as erreur:  # sécurité : jamais de plantage
         return {"ok": False, "erreur": f"Oups, erreur inattendue : {type(erreur).__name__}: {erreur}"}
-
 
 
 def construire_etat():
