@@ -23,6 +23,8 @@ from pathlib import Path
 import termux_controle as noyau
 import web_termux
 
+from mcp_termux import OUTILS_MCP
+
 MOTIF_URL_TUNNEL = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
 
 
@@ -160,7 +162,7 @@ def afficher_public(adresse_mcp, jeton, port):
     print("", flush=True)
     print("1. Colle l'URL ci-dessus dans le champ URL.", flush=True)
     print("2. Colle le jeton dans le champ du jeton (Bearer token).", flush=True)
-    print("3. Revois la liste des 13 outils, puis approuve ceux que tu veux.", flush=True)
+    print(f"3. Revois la liste des {NB_OUTILS_ATTENDUS} outils, puis approuve ceux que tu veux.", flush=True)
     print("4. Demande par exemple : « lis la batterie de mon téléphone ».", flush=True)
     print("", flush=True)
     print("IMPORTANT :", flush=True)
@@ -238,7 +240,7 @@ def commande_jeton(nouveau=False):
 CHEMIN_TUNNEL_NOM = ".termux-controle-tunnel"
 MESSAGE_INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
 MESSAGE_LISTE = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
-NB_OUTILS_ATTENDUS = 13
+NB_OUTILS_ATTENDUS = len(OUTILS_MCP)
 
 
 def chemin_tunnel():
@@ -492,6 +494,6 @@ def commande_diagnostic(port=noyau.PORT_DEFAUT, url=None):
     else:
         print("  URL du serveur MCP : (aucune URL de tunnel active)", flush=True)
     print("  Jeton (Bearer)     : " + jeton, flush=True)
-    print("  Puis : Review tools → approuve les 13 outils → demande « lis la batterie de mon téléphone ».", flush=True)
+    print(f"  Puis : Review tools → approuve les {NB_OUTILS_ATTENDUS} outils → demande « lis la batterie de mon téléphone ».", flush=True)
     print("", flush=True)
     return 1 if problemes else 0
