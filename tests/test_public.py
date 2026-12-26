@@ -213,11 +213,11 @@ class TestServeurMcpHttp(unittest.TestCase):
         self.assertEqual(code, 202)
         self.assertIsNone(corps)
 
-    def test_tools_list_13_outils(self):
+    def test_tools_list_36_outils(self):
         code, _, corps = self.rpc("tools/list")
         self.assertEqual(code, 200)
         outils = corps["result"]["tools"]
-        self.assertEqual(len(outils), 13)
+        self.assertEqual(len(outils), 36)
         noms = {o["name"] for o in outils}
         self.assertIn("termux_batterie", noms)
         self.assertIn("termux_shell", noms)
@@ -251,7 +251,7 @@ class TestServeurMcpHttp(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(len(corps), 2)
         self.assertEqual(corps[0]["id"], 1)
-        self.assertEqual(len(corps[1]["result"]["tools"]), 13)
+        self.assertEqual(len(corps[1]["result"]["tools"]), 36)
 
     def test_json_invalide(self):
         code, _, corps = appel_http(self.port, "POST", "/mcp", corps="pas du json",
