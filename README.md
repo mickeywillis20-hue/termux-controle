@@ -195,7 +195,7 @@ pkg install cloudflared           # le tunnel (déjà fait à l'étape 1)
 termux-wake-lock                  # facultatif : garde Termux éveillé
 ```
 
-Et dans Android : **Paramètres → Applications → Termux → Batterie → Sans restriction** (le nom varie selon ton téléphone). Sans ça, Android peut endormir Termux et le tunnel s'arrête.
+Et dans Android : **Paramètres → Applications → Termux → Batterie → Sans restriction** (le nom varie selon le téléphone). Sans ça, Android peut endormir Termux et le tunnel s'arrête.
 
 ### 5.2 Lancer le mode public
 
@@ -279,6 +279,16 @@ Si Freebuff dit « Custom MCP does not connect » : vérifie que Termux tourne t
 - Méthodes gérées : `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`. Les 36 outils sont exactement les mêmes qu'en mode stdio.
 - Authentification : en-tête `Authorization: Bearer <jeton>` obligatoire sur `/mcp` (401 sinon, avec `WWW-Authenticate: Bearer`). Les appels `/api/...` venant d'une adresse non locale (donc via le tunnel) demandent aussi le jeton ; en direct sur `127.0.0.1` (le téléphone lui-même), la page web fonctionne sans jeton.
 
+### 5.7 Adresse fixe (par exemple Tailscale Funnel)
+
+Par défaut, l'URL trycloudflare change à chaque lancement. Pour garder toujours la même adresse, range-la une fois dans un fichier, par exemple :
+
+```bash
+echo "https://nom-du-telephone.tailXXXX.ts.net" > ~/.termux-controle-url-fixe
+```
+
+Ensuite, `python termux_controle.py public` lit ce fichier : il n'utilise plus cloudflared et affiche cette adresse fixe. Le jeton ne change pas. La variable `TERMUX_CONTROLE_URL_FIXE` marche aussi. Pour revenir à l'ancien comportement : `rm ~/.termux-controle-url-fixe`.
+
 ---
 
 ## 6. Sécurité — à lire avant d'ouvrir le tunnel
@@ -314,18 +324,20 @@ Le mode `--simulation` (ou la variable `TERMUX_CONTROLE_SIMULATION=1`) fabrique 
 
 Testé sur machine Linux (sans téléphone), avec des simulations :
 
-- La syntaxe Python et les 97 tests (`tests/test_termux_controle.py`, `tests/test_public.py` et `tests/test_diagnostic.py`) : toutes les actions, les erreurs, le JSON-RPC MCP stdio, un vrai sous-processus MCP en stdio, le serveur HTTP et la page web.
+- La syntaxe Python et les 99 tests (`tests/test_termux_controle.py`, `tests/test_public.py`, `tests/test_diagnostic.py` et `tests/test_url_fixe.py`) : toutes les actions, les erreurs, le JSON-RPC MCP stdio, un vrai sous-processus MCP en stdio, le serveur HTTP et la page web.
 - Le transport MCP Streamable HTTP `/mcp` avec un vrai client HTTP : `initialize`, `notifications/initialized` (202), `tools/list` (36 outils), `tools/call` (`termux_batterie` → « 82 % », `termux_toast`), lot JSON-RPC, JSON invalide, `GET`/`DELETE` → 405, outil inconnu.
 - L'authentification : 401 sans jeton, 401 avec un mauvais jeton ou un en-tête mal formé, 200 avec `Authorization: Bearer <jeton>` ; `/api/etat` accepté en local et refusé (401) depuis un hôte public sans jeton.
 - Le jeton : création dans un dossier temporaire, droits 600, stabilité, régénération, commande `jeton`.
 - Le mode `public` de bout en bout avec un **faux cloudflared** : lancement de `python termux_controle.py public`, URL `https://….trycloudflare.com/mcp` lue et affichée, jeton affiché, serveur local réellement joignable sur `/mcp` avec le jeton, arrêt propre par Ctrl+C (SIGINT).
 - La commande `diagnostic` : cas « tout est prêt » (serveur local réel + tunnel simulé vers ce même serveur), serveur absent, tunnel mort, URL passée en `--url`, URL invalide, fichier de tunnel absent, jeton du serveur différent du fichier, et lancement par la ligne de commande (code retour 0 ou 1). Le mode `public` note bien l'URL du tunnel dans `~/.termux-controle-tunnel` puis l'efface à l'arrêt.
+- L'adresse fixe : lecture de `~/.termux-controle-url-fixe` et de `TERMUX_CONTROLE_URL_FIXE`, normalisation de l'adresse (`/mcp` et `/` de fin retirés), refus d'une adresse qui n'est pas en `https://`.
 - Limites de `termux_shell` : commande trop longue refusée, délai plafonné à 60 s, commande à la limite acceptée.
 - La page web a été ouverte dans un vrai navigateur (sur ordinateur, en mode simulation) lors de l'étape précédente : elle s'affiche bien.
 
 Pas testable ici, **à vérifier sur le téléphone** :
 
 - Le vrai `cloudflared` de Termux : installation (`pkg install cloudflared`), ouverture réelle du tunnel, récupération de l'URL `trycloudflare.com`, et accès depuis le cloud Freebuff à travers ce tunnel.
+- Le vrai Tailscale Funnel de Termux : installation, ouverture du funnel, et accès à l'adresse `https://….ts.net`.
 - Le branchement réel de l'URL + du jeton dans Freebuff (More → Integrations → Custom MCP), la revue des outils et un appel d'outil depuis le chat Buffy.
 - Les commandes `termux-api` réelles et le rendu Android (batterie, Wi-Fi, volumes, lampe, vibration, notification, toast, presse-papier, ouverture d'URL).
 - `cmd audio set-ringer-mode` : son autorisation dépend du téléphone.
@@ -341,6 +353,7 @@ Pas testable ici, **à vérifier sur le téléphone** :
 | La page ne s'ouvre pas | Vérifie que `python termux_controle.py web` tourne toujours, et que tu es sur `http://127.0.0.1:8081` |
 | `cloudflared n'est pas installé` | `pkg install cloudflared`, puis relance `python termux_controle.py public` |
 | Le tunnel n'affiche pas d'URL | Vérifie la connexion internet, relance la commande ; le message d'erreur français te dit quoi faire |
+| L'adresse fixe ne répond pas | Vérifie que Tailscale Funnel tourne (`tailscale funnel status`) et que `python termux_controle.py public` est lancé |
 | Freebuff répond 401 / jeton refusé | Recopie le jeton avec `python termux_controle.py jeton` (attention aux espaces), et vérifie qu'il n'a pas été régénéré |
 | Freebuff n'arrive pas à joindre le serveur | Termux doit rester ouvert sur `public` ; l'URL change à chaque redémarrage, remets celle affichée en entier avec `/mcp` à la fin. En cas de doute : `python termux_controle.py diagnostic` dans un second onglet Termux |
 | Le serveur MCP stdio n'apparaît pas dans Freebuff Desktop | Vérifie `~/.agents/mcp.json` (JSON valide, chemin complet du script), puis relance Freebuff |
