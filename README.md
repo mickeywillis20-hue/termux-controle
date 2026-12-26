@@ -16,7 +16,7 @@ Pas de root. Pas de dépendances Python à installer. Que du Python 3, les comma
 | `termux_controle.py` | Le lanceur unique : `web`, `mcp`, `public`, `jeton` ou `diagnostic`, plus toutes les actions et le mode simulation |
 | `page.html` | La page web (bleus pastel, gros boutons) |
 | `web_termux.py` | Serveur HTTP local : page, API et MCP Streamable HTTP (`/mcp`) protégé par jeton |
-| `mcp_termux.py` | Les 13 outils MCP et JSON-RPC pour Freebuff (stdio) |
+| `mcp_termux.py` | Les 36 outils MCP et JSON-RPC pour Freebuff (stdio) |
 | `public_termux.py` | Jeton secret (`~/.termux-controle-token`), tunnel cloudflared et commande `diagnostic` |
 | `shortcuts/Controle.sh` | Raccourci Termux:Widget pour lancer le mode public d'un appui |
 | `mcp.exemple.json` | La config MCP stdio prête à copier |
@@ -155,6 +155,14 @@ Format attendu (transport stdio) :
 }
 ```
 
+### Les 36 outils MCP
+
+| Catégorie | Outils |
+| --- | --- |
+| Lire le téléphone | `termux_batterie`, `termux_wifi`, `termux_infos_appareil`, `termux_stockage`, `termux_luminosite`, `termux_localisation`, `termux_capteurs`, `termux_notifications`, `termux_applications`, `termux_sms`, `termux_contacts`, `termux_journal_appels`, `termux_volume`, `termux_presse_papier`, `termux_verifier` |
+| Fichiers (lire, modifier, chercher) | `termux_lister_fichiers`, `termux_lire_fichier`, `termux_ecrire_fichier`, `termux_chercher_fichiers` |
+| Contrôler le téléphone | `termux_toucher`, `termux_glisser`, `termux_saisir_texte`, `termux_touche`, `termux_capture_ecran`, `termux_photo`, `termux_ouvrir_app`, `termux_ouvrir_url`, `termux_media`, `termux_parler`, `termux_mode_sonnerie`, `termux_torche`, `termux_vibrer`, `termux_notification`, `termux_toast`, `termux_lancer_script`, `termux_shell` |
+
 Le fichier tout prêt est dans [mcp.exemple.json](mcp.exemple.json). Commande à copier-coller dans Termux :
 
 ```bash
@@ -187,7 +195,7 @@ pkg install cloudflared           # le tunnel (déjà fait à l'étape 1)
 termux-wake-lock                  # facultatif : garde Termux éveillé
 ```
 
-Et dans Android : **Paramètres → Applications → Termux → Batterie → Sans restriction** (le nom varie selon le téléphone). Sans ça, Android peut endormir Termux et le tunnel s'arrête.
+Et dans Android : **Paramètres → Applications → Termux → Batterie → Sans restriction** (le nom varie selon ton téléphone). Sans ça, Android peut endormir Termux et le tunnel s'arrête.
 
 ### 5.2 Lancer le mode public
 
@@ -233,8 +241,8 @@ python termux_controle.py diagnostic
 Il vérifie et affiche, avec `[OK]` ou `[KO]` et la marche à suivre :
 
 - le **jeton** (`~/.termux-controle-token`, droits 600) ;
-- le **serveur local** (`http://127.0.0.1:8081`) : la page web répond, `/mcp` refuse sans jeton (401) et accepte avec (13 outils) ;
-- le **tunnel** : `cloudflared` tourne, et l'URL `https://….trycloudflare.com/mcp` répond avec le jeton et donne les 13 outils ;
+- le **serveur local** (`http://127.0.0.1:8081`) : la page web répond, `/mcp` refuse sans jeton (401) et accepte avec (36 outils) ;
+- le **tunnel** : `cloudflared` tourne, et l'URL `https://….trycloudflare.com/mcp` répond avec le jeton et donne les 36 outils ;
 - `Termux:API` : les commandes `termux-*` sont présentes.
 
 À la fin, il affiche en clair ce qu'il faut coller dans Freebuff : **URL du serveur MCP** et **Jeton (Bearer)**. Le mode `public` note l'URL du tunnel dans `~/.termux-controle-tunnel` (effacé à l'arrêt) ; pour tester une URL précise : `python termux_controle.py diagnostic --url https://xxxx.trycloudflare.com`.
@@ -259,7 +267,7 @@ chmod +x ~/.shortcuts/Controle.sh
 3. Donne un nom, par exemple **Termux Julu**.
 4. Dans **URL**, colle l'adresse complète qui finit par `/mcp`, par exemple `https://joyeux-lapin-bleu-42.trycloudflare.com/mcp`. Elle doit être en `https://`, sans nom d'utilisateur ni paramètre `?…`.
 5. Dans le champ du jeton (**Bearer token**), colle le jeton affiché par Termux. Ne le mets jamais dans le chat ni dans un fichier.
-6. Clique sur **Review tools** / **Revoir les outils** : Freebuff contacte le serveur et affiche les 13 outils.
+6. Clique sur **Review tools** / **Revoir les outils** : Freebuff contacte le serveur et affiche les 36 outils.
 7. Coche ceux que tu autorises (tu peux tout cocher, ou laisser `termux_shell` de côté si tu veux être prudent) puis valide (**Enable selected tools** / **Approuver**).
 8. Dans un chat, demande par exemple : **« lis la batterie de mon téléphone »**, ou « mets mon téléphone en vibreur », « affiche un toast Bonjour Julu », « lis ce qu'il y a dans le presse-papier ».
 
@@ -268,7 +276,7 @@ Si Freebuff dit « Custom MCP does not connect » : vérifie que Termux tourne t
 ### 5.6 Détails techniques (pour les curieux)
 
 - Endpoint : `POST /mcp` sur le serveur HTTP local (port 8081). Transport **MCP Streamable HTTP** : chaque message est un POST JSON-RPC 2.0, la réponse est du JSON (`application/json`). Pas de flux SSE permanent nécessaire : `GET /mcp` répond 405 avec `Allow: POST`, ce qui est permis par la spécification. Les lots JSON-RPC (`[ … ]`) sont acceptés, les notifications répondent 202 sans corps.
-- Méthodes gérées : `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`. Les 13 outils sont exactement les mêmes qu'en mode stdio.
+- Méthodes gérées : `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`. Les 36 outils sont exactement les mêmes qu'en mode stdio.
 - Authentification : en-tête `Authorization: Bearer <jeton>` obligatoire sur `/mcp` (401 sinon, avec `WWW-Authenticate: Bearer`). Les appels `/api/...` venant d'une adresse non locale (donc via le tunnel) demandent aussi le jeton ; en direct sur `127.0.0.1` (le téléphone lui-même), la page web fonctionne sans jeton.
 
 ---
@@ -306,8 +314,8 @@ Le mode `--simulation` (ou la variable `TERMUX_CONTROLE_SIMULATION=1`) fabrique 
 
 Testé sur machine Linux (sans téléphone), avec des simulations :
 
-- La syntaxe Python et les 89 tests (`tests/test_termux_controle.py`, `tests/test_public.py` et `tests/test_diagnostic.py`) : toutes les actions, les erreurs, le JSON-RPC MCP stdio, un vrai sous-processus MCP en stdio, le serveur HTTP et la page web.
-- Le transport MCP Streamable HTTP `/mcp` avec un vrai client HTTP : `initialize`, `notifications/initialized` (202), `tools/list` (13 outils), `tools/call` (`termux_batterie` → « 82 % », `termux_toast`), lot JSON-RPC, JSON invalide, `GET`/`DELETE` → 405, outil inconnu.
+- La syntaxe Python et les 97 tests (`tests/test_termux_controle.py`, `tests/test_public.py` et `tests/test_diagnostic.py`) : toutes les actions, les erreurs, le JSON-RPC MCP stdio, un vrai sous-processus MCP en stdio, le serveur HTTP et la page web.
+- Le transport MCP Streamable HTTP `/mcp` avec un vrai client HTTP : `initialize`, `notifications/initialized` (202), `tools/list` (36 outils), `tools/call` (`termux_batterie` → « 82 % », `termux_toast`), lot JSON-RPC, JSON invalide, `GET`/`DELETE` → 405, outil inconnu.
 - L'authentification : 401 sans jeton, 401 avec un mauvais jeton ou un en-tête mal formé, 200 avec `Authorization: Bearer <jeton>` ; `/api/etat` accepté en local et refusé (401) depuis un hôte public sans jeton.
 - Le jeton : création dans un dossier temporaire, droits 600, stabilité, régénération, commande `jeton`.
 - Le mode `public` de bout en bout avec un **faux cloudflared** : lancement de `python termux_controle.py public`, URL `https://….trycloudflare.com/mcp` lue et affichée, jeton affiché, serveur local réellement joignable sur `/mcp` avec le jeton, arrêt propre par Ctrl+C (SIGINT).
