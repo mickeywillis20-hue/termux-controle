@@ -1,0 +1,662 @@
+    }
+
+
+def action_stockage(_params=None):
+    dossier = Path.home()
+    try:
+        usage = shutil.disk_usage(dossier)
+    except OSError as erreur:
+        raise ErreurTermux(f"Je n'ai pas pu lire l'espace disque : {erreur}")
+
+    def go(octets):
+        return f"{octets / (1024 ** 3):.1f} Go"
+
+    rapport = (
+        f"Stockage du téléphone ({dossier}) : {go(usage.free)} libres sur {go(usage.total)} "
+        f"({go(usage.used)} utilisés)."
+    )
+    return {
+        "rapport": rapport,
+        "donnees": {"total": usage.total, "utilise": usage.used, "libre": usage.free},
+    }
+
+
+def action_luminosite(params=None):
+    params = params or {}
+    valeur = params.get("valeur")
+    if valeur is None:
+        sortie = _lancer_termux(["settings", "get", "system", "screen_brightness"]).strip()
+        try:
+            niveau = int(sortie)
+        except ValueError:
+            raise ErreurTermux("Je n'ai pas compris la luminosité actuelle de l'écran.")
+        return {"rapport": f"Luminosité de l'écran : {niveau}/255.", "donnees": {"valeur": niveau}}
+    try:
+        niveau = int(valeur)
+    except (TypeError, ValueError):
+        raise ErreurTermux("La luminosité doit être un nombre entier entre 0 et 255.")
+    if not 0 <= niveau <= 255:
+        raise ErreurTermux("La luminosité doit être entre 0 et 255.")
+    _lancer_termux(["termux-brightness", str(niveau)])
+    return {"rapport": f"Luminosité de l'écran réglée sur {niveau}/255.", "donnees": {"valeur": niveau}}
+
+
+def action_localisation(params=None):
+    params = params or {}
+    fournisseur = str(params.get("fournisseur") or "network").strip().lower()
+    if fournisseur not in ("gps", "network", "passive"):
+        raise ErreurTermux("Fournisseur de position inconnu. Choisis : gps, network ou passive.")
+    donnees = _json_termux(["termux-location", "-p", fournisseur], timeout=30)
+    if not isinstance(donnees, dict):
+        raise ErreurTermux("Je n'ai pas compris la réponse de termux-location.")
+    if donnees.get("error"):
+        raise ErreurTermux("La position n'est pas disponible : " + str(donnees.get("error")))
+    latitude = donnees.get("latitude")
+    longitude = donnees.get("longitude")
+    if latitude is None or longitude is None:
+        raise ErreurTermux("La position n'est pas disponible pour le moment. Vérifie que la localisation est activée.")
+    rapport = f"Position : latitude {latitude}, longitude {longitude}"
+    precision = donnees.get("accuracy")
+    if isinstance(precision, (int, float)):
+        rapport += f", précision {precision:g} m"
+    return {"rapport": rapport + ".", "donnees": donnees}
+
+
+def action_capteurs(params=None):
+    params = params or {}
+    nom = str(params.get("nom") or "").strip()
+    if not nom:
+        donnees = _json_termux(["termux-sensor", "-l"])
+        noms = donnees.get("sensors") if isinstance(donnees, dict) else donnees
+        if not isinstance(noms, list):
+            raise ErreurTermux("Je n'ai pas compris la liste des capteurs.")
+        if not noms:
+            raise ErreurTermux("Aucun capteur trouvé sur ce téléphone.")
+        return {
+            "rapport": "Capteurs disponibles : " + ", ".join(str(n) for n in noms) + ".",
+            "donnees": {"capteurs": noms},
+        }
+    donnees = _json_termux(["termux-sensor", "-s", nom, "-n", "1"], timeout=20)
+    if not isinstance(donnees, dict):
+        raise ErreurTermux("Je n'ai pas compris la réponse de termux-sensor.")
+    lignes = []
+    for cle, valeur in donnees.items():
+        if isinstance(valeur, dict) and isinstance(valeur.get("values"), list):
+            valeurs = ", ".join(
+                f"{v:g}" if isinstance(v, (int, float)) else str(v) for v in valeur["values"]
+            )
+            lignes.append(f"{cle} : {valeurs}")
+    if not lignes:
+        raise ErreurTermux(
+            f"Le capteur « {nom} » n'a rien renvoyé. Vérifie son nom avec la liste des capteurs."
+        )
+    return {"rapport": f"Capteur {nom} :\n" + "\n".join(lignes), "donnees": donnees}
+
+
+def action_notifications(params=None):
+    params = params or {}
+    limite = _entier(params, "limite", 20, 1, 100)
+    donnees = _json_termux(["termux-notification-list"])
+    if not isinstance(donnees, list):
+        raise ErreurTermux("Je n'ai pas compris la liste des notifications.")
+    if not donnees:
+        return {"rapport": "Aucune notification active.", "donnees": []}
+    lignes = []
+    for notif in donnees[:limite]:
+        if not isinstance(notif, dict):
+            continue
+        titre = str(notif.get("title") or "(sans titre)").strip()
+        contenu = str(notif.get("content") or "").strip().replace("\n", " ")
+        if len(contenu) > 120:
+            contenu = contenu[:120] + "…"
+        paquet = str(notif.get("packageName") or "").strip()
+        ligne = f"• {titre}"
+        if contenu:
+            ligne += f" — {contenu}"
+        if paquet:
+            ligne += f" ({paquet})"
+        lignes.append(ligne)
+    rapport = f"{len(donnees)} notification(s) active(s)"
+    rapport += (":\n" + "\n".join(lignes)) if lignes else "."
+    return {"rapport": rapport, "donnees": donnees[:limite]}
+
+
+def action_applications(params=None):
+    params = params or {}
+    filtre = str(params.get("filtre") or "").strip().lower()
+    sortie = _lancer_termux(["pm", "list", "packages"])
+    paquets = []
+    for ligne in sortie.splitlines():
+        ligne = ligne.strip()
+        if ligne.startswith("package:"):
+            paquet = ligne[len("package:"):].strip()
+            if paquet and (not filtre or filtre in paquet.lower()):
+                paquets.append(paquet)
+    paquets = sorted(set(paquets))
+    if not paquets:
+        return {
+            "rapport": "Aucune application trouvée" + (f" pour « {filtre} »." if filtre else "."),
+            "donnees": [],
+        }
+    montres = paquets[:200]
+    rapport = f"{len(paquets)} application(s) trouvée(s)"
+    if filtre:
+        rapport += f" pour « {filtre} »"
+    rapport += ":\n" + "\n".join(montres)
+    if len(paquets) > len(montres):
+        rapport += f"\n… et {len(paquets) - len(montres)} autres (affine avec filtre)."
+    return {"rapport": rapport, "donnees": paquets}
+
+
+def action_sms(params=None):
+    params = params or {}
+    limite = _entier(params, "limite", 10, 1, 50)
+    donnees = _json_termux(["termux-sms-list", "-l", str(limite)])
+    if not isinstance(donnees, list):
+        raise ErreurTermux("Je n'ai pas compris la liste des SMS.")
+    if not donnees:
+        return {"rapport": "Aucun SMS trouvé.", "donnees": []}
+    lignes = []
+    for sms in donnees[:limite]:
+        if not isinstance(sms, dict):
+            continue
+        expediteur = str(sms.get("number") or sms.get("address") or "inconnu")
+        corps = str(sms.get("body") or "").strip().replace("\n", " ")
+        if len(corps) > 160:
+            corps = corps[:160] + "…"
+        recu = str(sms.get("received") or sms.get("date") or "").strip()
+        ligne = f"• {expediteur}"
+        if recu:
+            ligne += f" ({recu})"
+        lignes.append(ligne + f" : {corps}")
+    return {"rapport": f"{len(donnees)} SMS :\n" + "\n".join(lignes), "donnees": donnees[:limite]}
+
+
+def action_contacts(params=None):
+    params = params or {}
+    filtre = str(params.get("filtre") or "").strip().lower()
+    limite = _entier(params, "limite", 50, 1, 200)
+    donnees = _json_termux(["termux-contact-list"])
+    if not isinstance(donnees, list):
+        raise ErreurTermux("Je n'ai pas compris la liste des contacts.")
+    contacts = [
+        c for c in donnees
+        if isinstance(c, dict)
+        and (
+            not filtre
+            or filtre in str(c.get("name") or "").lower()
+            or filtre in str(c.get("number") or "").lower()
+        )
+    ]
+    if not contacts:
+        return {
+            "rapport": "Aucun contact trouvé" + (f" pour « {filtre} »." if filtre else "."),
+            "donnees": [],
+        }
+    lignes = [
+        f"• {str(c.get('name') or 'sans nom')} : {str(c.get('number') or '?')}"
+        for c in contacts[:limite]
+    ]
+    rapport = f"{len(contacts)} contact(s)"
+    if filtre:
+        rapport += f" pour « {filtre} »"
+    rapport += ":\n" + "\n".join(lignes)
+    if len(contacts) > limite:
+        rapport += f"\n… et {len(contacts) - limite} autres (affine avec filtre)."
+    return {"rapport": rapport, "donnees": contacts[:limite]}
+
+
+def action_journal_appels(params=None):
+    params = params or {}
+    limite = _entier(params, "limite", 10, 1, 50)
+    donnees = _json_termux(["termux-call-log", "-l", str(limite)])
+    if not isinstance(donnees, list):
+        raise ErreurTermux("Je n'ai pas compris le journal des appels.")
+    if not donnees:
+        return {"rapport": "Aucun appel dans le journal.", "donnees": []}
+    types = {
+        "INCOMING": "appel entrant",
+        "OUTGOING": "appel sortant",
+        "MISSED": "appel manqué",
+        "REJECTED": "appel refusé",
+        "BLOCKED": "appel bloqué",
+    }
+    lignes = []
+    for appel in donnees[:limite]:
+        if not isinstance(appel, dict):
+            continue
+        nom = str(appel.get("name") or "inconnu")
+        numero = str(appel.get("number") or "?")
+        genre = types.get(str(appel.get("type") or "").upper(), str(appel.get("type") or "appel"))
+        date = str(appel.get("date") or "").strip()
+        ligne = f"• {nom} ({numero}) — {genre}"
+        if date:
+            ligne += f" — {date}"
+        lignes.append(ligne)
+    return {"rapport": f"{len(donnees)} appel(s) :\n" + "\n".join(lignes), "donnees": donnees[:limite]}
+
+
+def action_lister_fichiers(params=None):
+    params = params or {}
+    dossier = _chemin_local(params.get("chemin"), "~")
+    cacher = bool(params.get("cacher", False))
+    if not dossier.exists():
+        raise ErreurTermux(f"Le dossier « {dossier} » n'existe pas.")
+    if not dossier.is_dir():
+        raise ErreurTermux(f"« {dossier} » n'est pas un dossier.")
+    try:
+        entrees = sorted(dossier.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
+    except OSError as erreur:
+        raise ErreurTermux(f"Je ne peux pas lire le dossier « {dossier} » : {erreur}")
+    if not cacher:
+        entrees = [p for p in entrees if not p.name.startswith(".")]
+    montres = entrees[:200]
+    lignes = []
+    for p in montres:
+        try:
+            if p.is_dir():
+                lignes.append(f"{p.name}/")
+            else:
+                lignes.append(f"{p.name} ({p.stat().st_size} octets)")
+        except OSError:
+            lignes.append(p.name)
+    rapport = f"Dossier {dossier} : {len(entrees)} élément(s)"
+    rapport += (":\n" + "\n".join(lignes)) if lignes else "."
+    if len(entrees) > len(montres):
+        rapport += f"\n… et {len(entrees) - len(montres)} autres."
+    return {"rapport": rapport, "donnees": [p.name for p in montres]}
+
+
+def action_lire_fichier(params=None):
+    params = params or {}
+    fichier = _chemin_local(params.get("chemin"))
+    if not fichier.exists():
+        raise ErreurTermux(f"Le fichier « {fichier} » n'existe pas.")
+    if fichier.is_dir():
+        raise ErreurTermux(f"« {fichier} » est un dossier, pas un fichier. Utilise lister_fichiers.")
+    try:
+        brut = fichier.read_bytes()
+    except OSError as erreur:
+        raise ErreurTermux(f"Je ne peux pas lire « {fichier} » : {erreur}")
+    if b"\x00" in brut[:8192]:
+        raise ErreurTermux(f"« {fichier} » est un fichier binaire, je ne peux pas l'afficher en texte.")
+    texte = brut.decode("utf-8", "replace")
+    lignes = texte.splitlines()
+    debut = _entier(params, "debut", 1, 1, 1000000)
+    limite = _entier(params, "limite_lignes", 200, 1, 2000)
+    extrait = lignes[debut - 1: debut - 1 + limite]
+    contenu = _tronquer("\n".join(extrait), 20000)
+    rapport = f"Fichier {fichier} ({len(texte)} caractères, {len(lignes)} lignes)"
+    if debut > 1 or len(lignes) > len(extrait):
+        rapport += f", lignes {debut} à {debut + len(extrait) - 1}"
+    rapport += ":\n" + (contenu or "(fichier vide)")
+    return {
+        "rapport": rapport,
+        "donnees": {"chemin": str(fichier), "contenu": contenu, "lignes": len(lignes)},
+    }
+
+
+def action_ecrire_fichier(params=None):
+    params = params or {}
+    fichier = _chemin_local(params.get("chemin"))
+    if params.get("contenu") is None:
+        raise ErreurTermux("Dis-moi quel texte écrire (paramètre contenu).")
+    contenu = str(params.get("contenu"))
+    ajouter = bool(params.get("ajouter", False))
+    if fichier.exists() and fichier.is_dir():
+        raise ErreurTermux(f"« {fichier} » est un dossier, pas un fichier.")
+    try:
+        fichier.parent.mkdir(parents=True, exist_ok=True)
+        with fichier.open("a" if ajouter else "w", encoding="utf-8") as flux:
+            flux.write(contenu)
+    except OSError as erreur:
+        raise ErreurTermux(f"Je ne peux pas écrire « {fichier} » : {erreur}")
+    verbe = "ajouté à la fin de" if ajouter else "écrit dans"
+    return {
+        "rapport": f"{len(contenu)} caractère(s) {verbe} {fichier}.",
+        "donnees": {"chemin": str(fichier), "caracteres": len(contenu), "ajouter": ajouter},
+    }
+
+
+def action_chercher_fichiers(params=None):
+    params = params or {}
+    terme = str(params.get("terme") or "").strip()
+    if not terme:
+        raise ErreurTermux("Dis-moi ce que tu cherches (paramètre terme).")
+    dossier = _chemin_local(params.get("dossier"), "~")
+    if not dossier.is_dir():
+        raise ErreurTermux(f"Le dossier « {dossier} » n'existe pas ou n'est pas un dossier.")
+    dans_contenu = bool(params.get("dans_contenu", False))
+    maxi = _entier(params, "max", 50, 1, 200)
+    motif = terme.lower()
+    resultats = []
+    for racine, dossiers, fichiers in os.walk(str(dossier)):
+        dossiers[:] = sorted(d for d in dossiers if not d.startswith("."))
+        for nom in sorted(fichiers):
+            if nom.startswith("."):
+                continue
+            chemin = Path(racine) / nom
+            if motif in nom.lower():
+                resultats.append(str(chemin))
+            elif dans_contenu:
+                try:
+                    if chemin.stat().st_size > 2_000_000:
+                        continue
+                    texte = chemin.read_text(encoding="utf-8", errors="ignore")
+                except (OSError, ValueError):
+                    continue
+                for numero, ligne in enumerate(texte.splitlines(), 1):
+                    if motif in ligne.lower():
+                        resultats.append(f"{chemin}:{numero}: {ligne.strip()[:160]}")
+                        if len(resultats) >= maxi:
+                            break
+            if len(resultats) >= maxi:
+                break
+        if len(resultats) >= maxi:
+            break
+    if not resultats:
+        return {
+            "rapport": f"Rien trouvé pour « {terme} » dans {dossier}."
+            + (" (recherche aussi dans le contenu)" if dans_contenu else ""),
+            "donnees": [],
+        }
+    rapport = f"{len(resultats)} résultat(s) pour « {terme} » dans {dossier} :\n" + "\n".join(resultats)
+    if len(resultats) >= maxi:
+        rapport += f"\n(limite de {maxi} résultats atteinte)"
+    return {"rapport": rapport, "donnees": resultats}
+
+
+TOUCHES_ANDROID = {
+    "retour": 4,
+    "accueil": 3,
+    "recentes": 187,
+    "entree": 66,
+    "supprimer": 67,
+    "volume_plus": 24,
+    "volume_moins": 25,
+    "power": 26,
+    "recherche": 84,
+}
+
+
+def _coordonnee(params, cle):
+    try:
+        nombre = int(params.get(cle))
+    except (TypeError, ValueError):
+        raise ErreurTermux(f"La coordonnée « {cle} » doit être un nombre entier (en pixels).")
+    if nombre < 0:
+        raise ErreurTermux(f"La coordonnée « {cle} » doit être positive.")
+    return nombre
+
+
+def action_toucher(params=None):
+    params = params or {}
+    x = _coordonnee(params, "x")
+    y = _coordonnee(params, "y")
+    _lancer_termux(["input", "tap", str(x), str(y)])
+    return {"rapport": f"Appui à ({x}, {y}).", "donnees": {"x": x, "y": y}}
+
+
+def action_glisser(params=None):
+    params = params or {}
+    x1 = _coordonnee(params, "x1")
+    y1 = _coordonnee(params, "y1")
+    x2 = _coordonnee(params, "x2")
+    y2 = _coordonnee(params, "y2")
+    duree = _entier(params, "duree_ms", 300, 50, 10000)
+    _lancer_termux(["input", "swipe", str(x1), str(y1), str(x2), str(y2), str(duree)])
+    return {
+        "rapport": f"Glissement de ({x1}, {y1}) à ({x2}, {y2}) en {duree} ms.",
+        "donnees": {"x1": x1, "y1": y1, "x2": x2, "y2": y2, "duree_ms": duree},
+    }
+
+
+def action_saisir_texte(params=None):
+    params = params or {}
+    texte = str(params.get("texte") or "")
+    if not texte:
+        raise ErreurTermux("Dis-moi quel texte saisir (paramètre texte).")
+    _lancer_termux(["input", "text", texte.replace(" ", "%s")])
+    valider = bool(params.get("valider", False))
+    if valider:
+        _lancer_termux(["input", "keyevent", "66"])
+    return {
+        "rapport": f"Texte saisi : « {texte} »" + (" puis touche Entrée." if valider else "."),
+        "donnees": {"texte": texte, "valider": valider},
+    }
+
+
+def action_touche(params=None):
+    params = params or {}
+    nom = str(params.get("touche") or "").strip().lower()
+    if nom not in TOUCHES_ANDROID:
+        raise ErreurTermux("Touche inconnue. Choix possibles : " + ", ".join(TOUCHES_ANDROID) + ".")
+    code = TOUCHES_ANDROID[nom]
+    _lancer_termux(["input", "keyevent", str(code)])
+    return {"rapport": f"Touche « {nom} » pressée.", "donnees": {"touche": nom, "code": code}}
+
+
+def _fichier_capture(params, prefixe, suffixe):
+    chemin = str(params.get("chemin") or "").strip()
+    if chemin:
+        return _chemin_local(chemin)
+    return Path.home() / f"{prefixe}-{time.strftime('%Y%m%d-%H%M%S')}{suffixe}"
+
+
+def action_capture_ecran(params=None):
+    params = params or {}
+    chemin = _fichier_capture(params, "capture-ecran", ".png")
+    try:
+        chemin.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as erreur:
+        raise ErreurTermux(f"Je ne peux pas créer le dossier « {chemin.parent} » : {erreur}")
+    _lancer_termux(["screencap", "-p", str(chemin)], timeout=30)
+    if not SIMULATION and not chemin.is_file():
+        raise ErreurTermux(
+            f"La capture n'a pas été enregistrée dans « {chemin} ». Vérifie que le dossier existe et qu'Android autorise l'accès."
+        )
+    return {"rapport": f"Capture d'écran enregistrée : {chemin}.", "donnees": {"chemin": str(chemin)}}
+
+
+def action_photo(params=None):
+    params = params or {}
+    camera = _entier(params, "camera", 0, 0, 20)
+    chemin = _fichier_capture(params, "photo", ".jpg")
+    try:
+        chemin.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as erreur:
+        raise ErreurTermux(f"Je ne peux pas créer le dossier « {chemin.parent} » : {erreur}")
+    _lancer_termux(["termux-camera-photo", "-c", str(camera), str(chemin)], timeout=60)
+    if not SIMULATION and not chemin.is_file():
+        raise ErreurTermux(f"La photo n'a pas été enregistrée dans « {chemin} ».")
+    return {
+        "rapport": f"Photo prise avec la caméra {camera} : {chemin}.",
+        "donnees": {"chemin": str(chemin), "camera": camera},
+    }
+
+
+def action_ouvrir_app(params=None):
+    params = params or {}
+    paquet = str(params.get("paquet") or "").strip()
+    if not re.match(r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$", paquet):
+        raise ErreurTermux("Nom de paquet invalide. Exemple : com.android.chrome ou com.termux.")
+    code, sortie, erreur = _executeur_actif(
+        ["monkey", "-p", paquet, "-c", "android.intent.category.LAUNCHER", "1"], timeout=15
+    )
+    if code != 0:
+        detail = (erreur or sortie or "").strip() or f"code retour {code}"
+        raise ErreurTermux(
+            f"Je n'ai pas pu ouvrir « {paquet} » : {detail}\nVérifie que l'application est installée."
+        )
+    return {"rapport": f"Application « {paquet} » ouverte.", "donnees": {"paquet": paquet}}
+
+
+def action_media(params=None):
+    params = params or {}
+    commande = str(params.get("commande") or "info").strip().lower()
+    if commande not in ("play", "pause", "stop", "info"):
+        raise ErreurTermux("Commande média inconnue. Choisis : play, pause, stop ou info.")
+    sortie = _lancer_termux(["termux-media-player", commande]).strip()
+    libelles = {
+        "play": "Lecture lancée.",
+        "pause": "Lecture mise en pause.",
+        "stop": "Lecture arrêtée.",
+        "info": "État du lecteur média.",
+    }
+    rapport = libelles[commande]
+    if commande == "info" and sortie:
+        rapport += "\n" + _tronquer(sortie, 1000)
+    return {"rapport": rapport, "donnees": {"commande": commande, "sortie": sortie}}
+
+
+def action_parler(params=None):
+    params = params or {}
+    texte = str(params.get("texte") or "").strip()
+    if not texte:
+        raise ErreurTermux("Dis-moi quel texte le téléphone doit dire (paramètre texte).")
+    args = ["termux-tts-speak"]
+    langue = str(params.get("langue") or "").strip()
+    if langue:
+        args += ["-l", langue]
+    args.append(texte)
+    _lancer_termux(args, timeout=60)
+    return {"rapport": f"Le téléphone lit : « {texte} ».", "donnees": {"texte": texte}}
+
+
+ACTIONS = {
+    "verifier": action_verifier,
+    "batterie": action_batterie,
+    "wifi": action_wifi,
+    "volume": action_volume,
+    "mode_sonnerie": action_mode_sonnerie,
+    "torche": action_torche,
+    "vibrer": action_vibrer,
+    "notification": action_notification,
+    "toast": action_toast,
+    "presse_papier": action_presse_papier,
+    "ouvrir_url": action_ouvrir_url,
+    "lancer_script": action_lancer_script,
+    "shell": action_shell,
+    "infos_appareil": action_infos_appareil,
+    "stockage": action_stockage,
+    "luminosite": action_luminosite,
+    "localisation": action_localisation,
+    "capteurs": action_capteurs,
+    "notifications": action_notifications,
+    "applications": action_applications,
+    "sms": action_sms,
+    "contacts": action_contacts,
+    "journal_appels": action_journal_appels,
+    "lister_fichiers": action_lister_fichiers,
+    "lire_fichier": action_lire_fichier,
+    "ecrire_fichier": action_ecrire_fichier,
+    "chercher_fichiers": action_chercher_fichiers,
+    "toucher": action_toucher,
+    "glisser": action_glisser,
+    "saisir_texte": action_saisir_texte,
+    "touche": action_touche,
+    "capture_ecran": action_capture_ecran,
+    "photo": action_photo,
+    "ouvrir_app": action_ouvrir_app,
+    "media": action_media,
+    "parler": action_parler,
+}
+
+
+def executer_action(nom, params=None):
+    """Point d'entrée commun. Ne lève jamais : renvoie {ok, rapport} ou {ok, erreur}."""
+    fonction = ACTIONS.get(str(nom))
+    if fonction is None:
+        return {"ok": False, "erreur": f"Action inconnue : « {nom} »."}
+    try:
+        resultat = fonction(params or {})
+        return {
+            "ok": True,
+            "rapport": resultat.get("rapport", ""),
+            "donnees": resultat.get("donnees"),
+        }
+    except ErreurTermux as erreur:
+        return {"ok": False, "erreur": str(erreur)}
+    except Exception as erreur:  # sécurité : jamais de plantage
+        return {"ok": False, "erreur": f"Oups, erreur inattendue : {type(erreur).__name__}: {erreur}"}
+
+
+
+def construire_etat():
+    etat = {
+        "simulation": SIMULATION,
+        "version": VERSION,
+        "api": executer_action("verifier"),
+        "batterie": executer_action("batterie"),
+        "wifi": executer_action("wifi"),
+        "volumes": executer_action("volume"),
+        "sonnerie": etat_sonnerie(),
+        "scripts": {cle: trouver_script(cle) is not None for cle in SCRIPT_CONFIG},
+    }
+    return etat
+
+
+# ---------------------------------------------------------------------------
+# Point d'entrée
+# ---------------------------------------------------------------------------
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    parseur = argparse.ArgumentParser(
+        prog="termux_controle.py",
+        description="Contrôle Termux : page web de contrôle + serveur MCP pour Freebuff.",
+    )
+    parseur.add_argument("--version", action="version", version="Termux Contrôle " + VERSION)
+    sous = parseur.add_subparsers(dest="commande")
+    web = sous.add_parser("web", help="Lancer la page web de contrôle (par défaut sur http://127.0.0.1:8081).")
+    web.add_argument("--port", type=int, default=PORT_DEFAUT, help="Port d'écoute (8081 par défaut).")
+    web.add_argument("--host", default="127.0.0.1", help="Adresse d'écoute (127.0.0.1 par défaut).")
+    web.add_argument("--simulation", action="store_true", help="Mode démo : rien n'est envoyé au téléphone.")
+    mcp = sous.add_parser("mcp", help="Lancer le serveur MCP sur l'entrée/sortie standard (pour Freebuff).")
+    mcp.add_argument("--simulation", action="store_true", help="Mode démo : rien n'est envoyé au téléphone.")
+    public = sous.add_parser("public", help="Serveur protégé par jeton + tunnel cloudflared (URL /mcp pour Freebuff).")
+    public.add_argument("--port", type=int, default=PORT_DEFAUT, help="Port local d'écoute (8081 par défaut).")
+    public.add_argument("--simulation", action="store_true", help="Mode démo : rien n'est envoyé au téléphone.")
+    public.add_argument("--nouveau-jeton", action="store_true", help="Régénérer le jeton secret avant de démarrer.")
+    jeton = sous.add_parser("jeton", help="Afficher le jeton secret du mode public.")
+    jeton.add_argument("--nouveau", action="store_true", help="Régénérer le jeton secret.")
+    diagnostic = sous.add_parser(
+        "diagnostic",
+        help="Vérifier le jeton, le serveur local et le tunnel, puis afficher quoi coller dans Freebuff.",
+    )
+    diagnostic.add_argument("--port", type=int, default=PORT_DEFAUT, help="Port local du serveur (8081 par défaut).")
+    diagnostic.add_argument("--url", default="", help="URL du tunnel à tester (https://xxxx.trycloudflare.com).")
+
+    args = parseur.parse_args(argv)
+
+    if args.commande is None:
+        parseur.print_help()
+        return 0
+
+    if getattr(args, "simulation", False) or os.environ.get("TERMUX_CONTROLE_SIMULATION") == "1":
+        activer_simulation()
+
+    if args.commande == "web":
+        from web_termux import servir_web
+        servir_web(hote=args.host, port=args.port)
+        return 0
+    if args.commande == "mcp":
+        from mcp_termux import servir_mcp
+        servir_mcp()
+        return 0
+    if args.commande == "public":
+        from public_termux import servir_public
+        return servir_public(port=args.port, nouveau_jeton=args.nouveau_jeton)
+    if args.commande == "jeton":
+        from public_termux import commande_jeton
+        return commande_jeton(nouveau=args.nouveau)
+    if args.commande == "diagnostic":
+        from public_termux import commande_diagnostic
+        return commande_diagnostic(port=args.port, url=args.url or None)
+    parseur.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
