@@ -132,8 +132,8 @@ class TestDiagnostic(unittest.TestCase):
         self.assertIn("[OK] Jeton : " + str(self.home / ".termux-controle-token") + " trouvé (droits 600).", texte)
         self.assertIn("[OK] Serveur local", texte)
         self.assertIn("[OK] Protection : /mcp sans jeton répond 401", texte)
-        self.assertIn("[OK] MCP local : jeton accepté, 13 outils listés.", texte)
-        self.assertIn("[OK] Tunnel : " + self.TUNNEL + "/mcp répond (jeton accepté, 13 outils).", texte)
+        self.assertIn(f"[OK] MCP local : jeton accepté, {public_termux.NB_OUTILS_ATTENDUS} outils listés.", texte)
+        self.assertIn("[OK] Tunnel : " + self.TUNNEL + f"/mcp répond (jeton accepté, {public_termux.NB_OUTILS_ATTENDUS} outils).", texte)
         self.assertIn("Résultat : tout est prêt pour Freebuff.", texte)
         self.assertIn("  URL du serveur MCP : " + self.TUNNEL + "/mcp", texte)
         self.assertIn("  Jeton (Bearer)     : " + self.JETON, texte)
@@ -170,7 +170,7 @@ class TestDiagnostic(unittest.TestCase):
         code, texte = self.lancer(port)
         self.assertEqual(code, 1, texte)
         self.assertIn("[KO] Tunnel : aucune URL de tunnel enregistrée", texte)
-        self.assertIn("[OK] MCP local : jeton accepté, 13 outils listés.", texte)
+        self.assertIn(f"[OK] MCP local : jeton accepté, {public_termux.NB_OUTILS_ATTENDUS} outils listés.", texte)
         self.assertIn("aucune URL de tunnel active", texte)
 
     def test_mauvais_jeton_dans_le_serveur(self):
@@ -269,7 +269,7 @@ class TestDiagnosticLigneDeCommande(unittest.TestCase):
                 )
                 self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
                 self.assertIn("[OK] Serveur local", proc.stdout)
-                self.assertIn("[OK] MCP local : jeton accepté, 13 outils listés.", proc.stdout)
+                self.assertIn(f"[OK] MCP local : jeton accepté, {public_termux.NB_OUTILS_ATTENDUS} outils listés.", proc.stdout)
                 self.assertIn(
                     "URL du serveur MCP : https://demo-diagnostic-cli.trycloudflare.com/mcp",
                     proc.stdout,
