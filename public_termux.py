@@ -4,6 +4,8 @@
 - Le jeton est rangé dans ~/.termux-controle-token (droits 600), créé une seule fois.
 - Le serveur HTTP local (page web + /mcp) écoute sur 127.0.0.1:8081, protégé par le jeton.
 - cloudflared ouvre une URL publique https://xxxx.trycloudflare.com qui change à chaque lancement.
+- Si ~/.termux-controle-url-fixe existe (ou TERMUX_CONTROLE_URL_FIXE), cette adresse fixe est
+  utilisée à la place de cloudflared (par exemple Tailscale Funnel).
 """
 
 import json
@@ -148,7 +150,7 @@ def demarrer_tunnel(port=noyau.PORT_DEFAUT, delai=60):
     return processus, url
 
 
-def afficher_public(adresse_mcp, jeton, port):
+def afficher_public(adresse_mcp, jeton, port, fixe=False):
     """Affiche en français l'URL et le jeton à coller dans Freebuff."""
     print("", flush=True)
     print("============================================================", flush=True)
@@ -166,9 +168,13 @@ def afficher_public(adresse_mcp, jeton, port):
     print("4. Demande par exemple : « lis la batterie de mon téléphone ».", flush=True)
     print("", flush=True)
     print("IMPORTANT :", flush=True)
-    print("- Cette adresse change à chaque redémarrage du tunnel.", flush=True)
-    print("  Il faudra la remettre dans Freebuff (sauf si tu prends plus tard un", flush=True)
-    print("  tunnel nommé avec ton propre domaine).", flush=True)
+    if fixe:
+        print("- Cette adresse est fixe : elle ne change pas au redémarrage.", flush=True)
+        print("  Laisse Tailscale Funnel (ou ton tunnel fixe) allumé, sinon elle ne répond plus.", flush=True)
+    else:
+        print("- Cette adresse change à chaque redémarrage du tunnel.", flush=True)
+        print("  Il faudra la remettre dans Freebuff (sauf si tu prends plus tard un", flush=True)
+        print("  tunnel nommé avec ton propre domaine).", flush=True)
     print("- Qui a l'URL ET le jeton peut lancer des commandes shell sur ton téléphone.", flush=True)
     print("  Ne partage ni l'un ni l'autre. Garde le jeton secret.", flush=True)
     print("- Quand tu n'utilises plus Freebuff : Ctrl+C ici pour fermer le tunnel.", flush=True)
@@ -179,8 +185,38 @@ def afficher_public(adresse_mcp, jeton, port):
     print("", flush=True)
 
 
+MOTIF_URL_FIXE = re.compile(r"^https://[a-zA-Z0-9.-]+$")
+CHEMIN_URL_FIXE_NOM = ".termux-controle-url-fixe"
+
+
+def chemin_url_fixe():
+    """Fichier qui contient l'adresse fixe (par exemple Tailscale Funnel)."""
+    return Path.home() / CHEMIN_URL_FIXE_NOM
+
+
+def normaliser_url_fixe(url):
+    """Enlève « /mcp » et les « / » de fin. Accepte seulement une adresse https simple."""
+    url = str(url or "").strip().rstrip("/")
+    if url.lower().endswith("/mcp"):
+        url = url[:-4].rstrip("/")
+    if not MOTIF_URL_FIXE.fullmatch(url):
+        return None
+    return url
+
+
+def lire_url_fixe():
+    """Adresse fixe : variable TERMUX_CONTROLE_URL_FIXE, sinon ~/.termux-controle-url-fixe."""
+    valeur = os.environ.get("TERMUX_CONTROLE_URL_FIXE", "").strip()
+    if not valeur:
+        try:
+            valeur = chemin_url_fixe().read_text(encoding="utf-8").strip().splitlines()[0].strip()
+        except (OSError, IndexError):
+            return None
+    return normaliser_url_fixe(valeur)
+
+
 def servir_public(port=noyau.PORT_DEFAUT, nouveau_jeton=False):
-    """Démarre le serveur local protégé + le tunnel cloudflared. Bloque jusqu'à Ctrl+C."""
+    """Démarre le serveur local protégé + le tunnel cloudflared (ou une adresse fixe)."""
     jeton = lire_ou_creer_jeton(renouveler=nouveau_jeton)
     web_termux.configurer_jeton(jeton)
     try:
@@ -194,6 +230,22 @@ def servir_public(port=noyau.PORT_DEFAUT, nouveau_jeton=False):
         return 1
     threading.Thread(target=serveur.serve_forever, daemon=True).start()
     print(f"Serveur local prêt sur http://127.0.0.1:{port} (protégé par jeton).", flush=True)
+    url_fixe = lire_url_fixe()
+    if url_fixe:
+        enregistrer_url_tunnel(url_fixe)
+        print("Adresse fixe trouvée : cloudflared n'est pas lancé.", flush=True)
+        afficher_public(url_fixe + "/mcp", jeton, port, fixe=True)
+        try:
+            while True:
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            print("", flush=True)
+            print("Arrêt demandé…", flush=True)
+        finally:
+            serveur.shutdown()
+            serveur.server_close()
+            print("Serveur arrêté. À bientôt Julu !", flush=True)
+        return 0
     print("Ouverture du tunnel cloudflared… (quelques secondes)", flush=True)
     try:
         processus, url = demarrer_tunnel(port)
