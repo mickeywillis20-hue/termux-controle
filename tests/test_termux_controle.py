@@ -292,6 +292,120 @@ class TestScriptsEtShell(BaseSimulee):
         self.assertIn("délai", res["erreur"])
 
 
+class TestNouveauxOutils(BaseSimulee):
+    def test_infos_appareil(self):
+        tc._executeur = lambda args, timeout=10, entree=None, cwd=None: (
+            0, {"ro.product.brand": "Xiaomi", "ro.product.model": "Redmi", "ro.build.version.release": "14", "ro.build.version.sdk": "34"}.get(args[1], ""), ""
+        )
+        res = tc.executer_action("infos_appareil")
+        self.assertTrue(res["ok"], res)
+        self.assertIn("Xiaomi Redmi", res["rapport"])
+        self.assertIn("Android 14", res["rapport"])
+
+    def test_stockage(self):
+        res = tc.executer_action("stockage")
+        self.assertTrue(res["ok"], res)
+        self.assertIn("Go", res["rapport"])
+
+    def test_luminosite_lire_et_regler(self):
+        self.reponses = [(0, "128\n", "")]
+        res = tc.executer_action("luminosite")
+        self.assertTrue(res["ok"], res)
+        self.assertIn("128/255", res["rapport"])
+        res = tc.executer_action("luminosite", {"valeur": 40})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(self.appels[-1], ["termux-brightness", "40"])
+        self.assertFalse(tc.executer_action("luminosite", {"valeur": 999})["ok"])
+
+    def test_localisation(self):
+        self.reponses = [(0, json.dumps({"latitude": 48.85, "longitude": 2.35, "accuracy": 15.0}), "")]
+        res = tc.executer_action("localisation", {"fournisseur": "gps"})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(self.appels[-1], ["termux-location", "-p", "gps"])
+        self.assertIn("48.85", res["rapport"])
+
+    def test_capteurs_liste_et_mesure(self):
+        self.reponses = [(0, json.dumps({"sensors": ["accelerometer", "light"]}), "")]
+        res = tc.executer_action("capteurs")
+        self.assertTrue(res["ok"], res)
+        self.assertIn("accelerometer", res["rapport"])
+        self.reponses = [(0, json.dumps({"accelerometer": {"values": [0.1, 9.8, 0.2]}}), "")]
+        res = tc.executer_action("capteurs", {"nom": "accelerometer"})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(self.appels[-1], ["termux-sensor", "-s", "accelerometer", "-n", "1"])
+
+    def test_notifications_applications_sms_contacts_appels(self):
+        self.reponses = [(0, json.dumps([{"title": "Message", "content": "Salut", "packageName": "com.app"}]), "")]
+        res = tc.executer_action("notifications")
+        self.assertTrue(res["ok"], res)
+        self.assertIn("Message", res["rapport"])
+        self.reponses = [(0, "package:com.termux\npackage:com.android.chrome\n", "")]
+        res = tc.executer_action("applications", {"filtre": "chrome"})
+        self.assertTrue(res["ok"], res)
+        self.assertIn("com.android.chrome", res["rapport"])
+        self.assertNotIn("com.termux", res["rapport"])
+        self.reponses = [(0, json.dumps([{"number": "+336", "body": "Coucou", "received": "2026-12-25"}]), "")]
+        res = tc.executer_action("sms", {"limite": 3})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(self.appels[-1], ["termux-sms-list", "-l", "3"])
+        self.assertIn("Coucou", res["rapport"])
+        self.reponses = [(0, json.dumps([{"name": "Julu", "number": "+337"}]), "")]
+        res = tc.executer_action("contacts")
+        self.assertTrue(res["ok"], res)
+        self.assertIn("Julu", res["rapport"])
+        self.reponses = [(0, json.dumps([{"name": "Julu", "number": "+337", "type": "MISSED", "date": "2026-12-25"}]), "")]
+        res = tc.executer_action("journal_appels")
+        self.assertTrue(res["ok"], res)
+        self.assertIn("appel manqué", res["rapport"])
+
+    def test_fichiers_lire_ecrire_chercher(self):
+        with tempfile.TemporaryDirectory() as dossier:
+            base = Path(dossier)
+            res = tc.executer_action("ecrire_fichier", {"chemin": str(base / "notes" / "liste.txt"), "contenu": "alpha\nbeta\n"})
+            self.assertTrue(res["ok"], res)
+            res = tc.executer_action("ecrire_fichier", {"chemin": str(base / "notes" / "liste.txt"), "contenu": "gamma\n", "ajouter": True})
+            self.assertTrue(res["ok"], res)
+            res = tc.executer_action("lire_fichier", {"chemin": str(base / "notes" / "liste.txt")})
+            self.assertTrue(res["ok"], res)
+            self.assertIn("gamma", res["rapport"])
+            res = tc.executer_action("lister_fichiers", {"chemin": str(base)})
+            self.assertTrue(res["ok"], res)
+            self.assertIn("notes/", res["rapport"])
+            res = tc.executer_action("chercher_fichiers", {"terme": "beta", "dossier": str(base), "dans_contenu": True})
+            self.assertTrue(res["ok"], res)
+            self.assertIn("liste.txt", res["rapport"])
+            res = tc.executer_action("lire_fichier", {"chemin": str(base / "absent.txt")})
+            self.assertFalse(res["ok"])
+
+    def test_controle_ecran_et_applications(self):
+        res = tc.executer_action("toucher", {"x": 100, "y": 200})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(self.appels[-1], ["input", "tap", "100", "200"])
+        res = tc.executer_action("glisser", {"x1": 0, "y1": 0, "x2": 10, "y2": 500, "duree_ms": 400})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(self.appels[-1], ["input", "swipe", "0", "0", "10", "500", "400"])
+        res = tc.executer_action("saisir_texte", {"texte": "bonjour julu", "valider": True})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(self.appels[-2], ["input", "text", "bonjour%sjulu"])
+        self.assertEqual(self.appels[-1], ["input", "keyevent", "66"])
+        res = tc.executer_action("touche", {"touche": "retour"})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(self.appels[-1], ["input", "keyevent", "4"])
+        self.assertFalse(tc.executer_action("touche", {"touche": "inconnue"})["ok"])
+        self.assertFalse(tc.executer_action("toucher", {"x": "abc", "y": 1})["ok"])
+        res = tc.executer_action("ouvrir_app", {"paquet": "com.android.chrome"})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(self.appels[-1][0], "monkey")
+        self.assertFalse(tc.executer_action("ouvrir_app", {"paquet": "pas un paquet"})["ok"])
+        res = tc.executer_action("media", {"commande": "pause"})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(self.appels[-1], ["termux-media-player", "pause"])
+        res = tc.executer_action("parler", {"texte": "Bonjour Julu", "langue": "fr"})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(self.appels[-1], ["termux-tts-speak", "-l", "fr", "Bonjour Julu"])
+        self.assertFalse(tc.executer_action("parler", {"texte": "  "})["ok"])
+
+
 class TestMcp(BaseSimulee):
     def rpc(self, methode, params=None, identifiant=1):
         requete = {"jsonrpc": "2.0", "method": methode}
@@ -321,7 +435,14 @@ class TestMcp(BaseSimulee):
             "termux_torche", "termux_vibrer", "termux_notification", "termux_toast",
             "termux_presse_papier", "termux_ouvrir_url", "termux_lancer_script",
             "termux_shell", "termux_verifier",
+            "termux_infos_appareil", "termux_stockage", "termux_luminosite", "termux_localisation",
+            "termux_capteurs", "termux_notifications", "termux_applications", "termux_sms",
+            "termux_contacts", "termux_journal_appels", "termux_lister_fichiers", "termux_lire_fichier",
+            "termux_ecrire_fichier", "termux_chercher_fichiers", "termux_toucher", "termux_glisser",
+            "termux_saisir_texte", "termux_touche", "termux_capture_ecran", "termux_photo",
+            "termux_ouvrir_app", "termux_media", "termux_parler",
         }
+        self.assertEqual(len(outils), 36)
         self.assertEqual(noms, attendus)
         for outil in outils:
             self.assertEqual(outil["inputSchema"]["type"], "object")
@@ -382,7 +503,7 @@ class TestMcpProcessus(unittest.TestCase):
         self.assertEqual(len(lignes), 5)
         reponses = {r["id"]: r for r in (json.loads(l) for l in lignes)}
         self.assertEqual(reponses[1]["result"]["serverInfo"]["name"], "termux-controle")
-        self.assertEqual(len(reponses[2]["result"]["tools"]), 13)
+        self.assertEqual(len(reponses[2]["result"]["tools"]), 36)
         self.assertIn("82 %", reponses[3]["result"]["content"][0]["text"])
         self.assertIn("salut", reponses[4]["result"]["content"][0]["text"])
         self.assertIn("vibreur", reponses[5]["result"]["content"][0]["text"])
