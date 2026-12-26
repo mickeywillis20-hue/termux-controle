@@ -707,4 +707,3 @@ def action_infos_appareil(_params=None):
     return {
         "rapport": ", ".join(morceaux) + ".",
         "donnees": {"marque": marque, "modele": modele, "android": version, "sdk": sdk},
-    }
