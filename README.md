@@ -6,6 +6,7 @@ Salut Julu ! Ce projet, c'est un seul point d'entrée Python (`termux_controle.p
 2. **Un serveur MCP local** (JSON-RPC sur l'entrée/sortie standard) pour Freebuff sur l'ordinateur / la CLI.
 3. **Un mode public protégé par jeton** : le même serveur MCP exposé sur `/mcp` en Streamable HTTP, ouvert sur internet par un tunnel cloudflared, pour l'ajouter dans Freebuff (l'appli) via **More → Integrations → Custom MCP**.
 4. **Un diagnostic** : `python termux_controle.py diagnostic` vérifie le jeton, le serveur local et le tunnel, puis réaffiche l'URL et le jeton à coller dans Freebuff.
+5. **Un pont avec Buffy** : `python pont.py` exécute sur le téléphone les commandes que Buffy dépose dans `pont/commande.json` sur GitHub, puis publie la sortie dans `pont/resultat.json`.
 
 Pas de root. Pas de dépendances Python à installer. Que du Python 3, les commandes `termux-api` et (pour le mode public) `cloudflared`.
 
@@ -18,9 +19,13 @@ Pas de root. Pas de dépendances Python à installer. Que du Python 3, les comma
 | `web_termux.py` | Serveur HTTP local : page, API et MCP Streamable HTTP (`/mcp`) protégé par jeton |
 | `mcp_termux.py` | Les 36 outils MCP et JSON-RPC pour Freebuff (stdio) |
 | `public_termux.py` | Jeton secret (`~/.termux-controle-token`), tunnel cloudflared et commande `diagnostic` |
+| `pont.py` | Le pont avec Buffy : lit `pont/commande.json` sur GitHub, exécute la commande et écrit `pont/resultat.json` |
+| `pont/commande.json` | La commande en attente, écrite par Buffy (`id`, `commande`, `cree`) |
+| `pont/resultat.json` | Le résultat écrit par Termux (`id`, `code`, `sortie`, `fini`) |
 | `shortcuts/Controle.sh` | Raccourci Termux:Widget pour lancer le mode public d'un appui |
+| `shortcuts/Pont.sh` | Raccourci Termux:Widget pour lancer le pont d'un appui |
 | `mcp.exemple.json` | La config MCP stdio prête à copier |
-| `tests/` | Les tests hors téléphone (simulations), dont `tests/test_diagnostic.py` |
+| `tests/` | Les tests hors téléphone (simulations), dont `tests/test_pont.py` et `tests/test_diagnostic.py` |
 
 Garde tous ces fichiers dans le même dossier : `termux_controle.py` charge les autres à côté de lui.
 
@@ -303,13 +308,72 @@ Ensuite, `python termux_controle.py public` lit ce fichier : il n'utilise plus c
 
 ---
 
-## 7. Mode sonnerie : à savoir
+## 7. Pont avec Buffy — des commandes depuis le chat
+
+Le pont sert quand Buffy (le chat Freebuff) n'a pas accès aux outils Termux : Buffy écrit une commande shell dans un fichier du dépôt GitHub, Termux l'exécute toute seule toutes les 60 secondes, puis publie le résultat.
+
+### 7.1 Créer le jeton GitHub (une fois)
+
+Le pont a besoin d'un **jeton GitHub** personnel, différent du jeton `~/.termux-controle-token` du serveur MCP.
+
+1. Sur GitHub : **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+2. **Repository access** : Only select repositories → `mickeywillis20-hue/termux-controle`.
+3. **Permissions → Repository permissions → Contents : Read and write**. Le reste n'est pas nécessaire.
+4. Génère, copie le jeton, puis range-le dans Termux sans l'afficher :
+
+```bash
+read -rs JETON && printf '%s\n' "$JETON" > ~/.termux-controle-github && chmod 600 ~/.termux-controle-github
+unset JETON
+```
+
+Colle le jeton puis appuie sur Entrée : rien ne s'affiche (c'est normal). Le fichier a les droits 600. Le pont lit ce fichier, ou à défaut la variable `GITHUB_TOKEN` / `GH_TOKEN`. Le jeton n'est jamais écrit dans le code, les fichiers du dépôt ni les messages.
+
+### 7.2 Lancer le pont
+
+```bash
+cd ~/termux-controle
+git pull
+python pont.py
+```
+
+Le pont vérifie tout de suite, puis toutes les 60 secondes. Laisse Termux ouvert.
+
+Options : `--intervalle 30` (secondes entre deux vérifications), `--delai 300` (délai max d'une commande, 120 s par défaut), `--max-sortie 8000`, `--une-fois` (un seul passage, puis quitte ; pratique pour un test manuel).
+
+**Arrêter** : `Ctrl+C` dans Termux. **Relancer** : la même commande `python ~/termux-controle/pont.py` (ou un appui sur le widget, voir 7.4).
+
+### 7.3 Comment Buffy s'en sert
+
+- Buffy écrit dans `pont/commande.json` : `{ "id": "2026-12-28-batterie", "commande": "termux-battery-status", "cree": "2026-12-28T12:00:00Z" }`. Un seul id en attente à la fois ; l'id doit être différent du précédent.
+- Termux exécute la commande avec `bash` dans `~`, coupe au bout de 120 s (code 124), garde la sortie (stdout + stderr) tronquée à 4 000 caractères, et écrit `pont/resultat.json` : `{ "id": "…", "code": 0, "sortie": "…", "fini": "…" }`.
+- Le dernier id exécuté est rangé dans `~/.pont-termux-id`. Une commande n'est **jamais** exécutée deux fois : l'id est noté avant le lancement.
+- Buffy lit `pont/resultat.json` pour voir la sortie.
+
+### 7.4 Le raccourci widget Termux
+
+```bash
+mkdir -p ~/.shortcuts
+cp ~/termux-controle/shortcuts/Pont.sh ~/.shortcuts/Pont.sh
+chmod +x ~/.shortcuts/Pont.sh
+```
+
+Puis ajoute le widget Termux:Widget sur l'écran d'accueil et choisis **Pont**. Un appui lance `python pont.py`.
+
+### 7.5 Sécurité
+
+- Qui écrit dans le dépôt peut faire exécuter des commandes shell sur le téléphone (sans root) tant que le pont tourne. Garde ton jeton GitHub secret et ne mets pas de collaborateur sur le dépôt.
+- Arrête le pont (`Ctrl+C`) quand tu ne t'en sers pas. Tu peux aussi supprimer le jeton sur GitHub (Fine-grained tokens → Delete) : le pont s'arrête alors de fonctionner.
+- Le dossier `pont/` ne contient que la commande en cours et son résultat : pas de secret.
+
+---
+
+## 8. Mode sonnerie : à savoir
 
 L'appli utilise `cmd audio set-ringer-mode normal|vibrate|silent`, comme ton script de sonneries. Sur certains téléphones récents ou certaines ROM, Android refuse cette commande pour une appli sans privilèges. Dans ce cas, tu verras un message clair du genre « Android a refusé de changer le mode sonnerie » : ce n'est pas un bug de l'appli, il faut alors changer le mode à la main dans les réglages.
 
 ---
 
-## 8. Tester sur ordinateur (sans téléphone)
+## 9. Tester sur ordinateur (sans téléphone)
 
 ```bash
 python3 -m unittest discover -s tests -v
@@ -318,13 +382,15 @@ python3 termux_controle.py web --simulation
 
 Le mode `--simulation` (ou la variable `TERMUX_CONTROLE_SIMULATION=1`) fabrique de fausses réponses : la page, le serveur MCP stdio et le serveur MCP HTTP `/mcp` sont utilisables sans aucune commande Android. Pour tester le mode public sans vrai tunnel : `TERMUX_CONTROLE_CLOUDFLARED=/chemin/vers/faux-script python3 termux_controle.py public --simulation`.
 
+Pour le pont, sans GitHub ni jeton : `python3 pont.py --simulation --une-fois` lit et écrit dans le dossier `pont/` du projet.
+
 ---
 
-## 9. Ce qui a été testé, et ce qui ne peut pas l'être ici
+## 10. Ce qui a été testé, et ce qui ne peut pas l'être ici
 
 Testé sur machine Linux (sans téléphone), avec des simulations :
 
-- La syntaxe Python et les 99 tests (`tests/test_termux_controle.py`, `tests/test_public.py`, `tests/test_diagnostic.py` et `tests/test_url_fixe.py`) : toutes les actions, les erreurs, le JSON-RPC MCP stdio, un vrai sous-processus MCP en stdio, le serveur HTTP et la page web.
+- La syntaxe Python et les tests (`tests/test_termux_controle.py`, `tests/test_public.py`, `tests/test_diagnostic.py`, `tests/test_url_fixe.py` et `tests/test_pont.py`) : toutes les actions, les erreurs, le JSON-RPC MCP stdio, un vrai sous-processus MCP en stdio, le serveur HTTP et la page web.
 - Le transport MCP Streamable HTTP `/mcp` avec un vrai client HTTP : `initialize`, `notifications/initialized` (202), `tools/list` (36 outils), `tools/call` (`termux_batterie` → « 82 % », `termux_toast`), lot JSON-RPC, JSON invalide, `GET`/`DELETE` → 405, outil inconnu.
 - L'authentification : 401 sans jeton, 401 avec un mauvais jeton ou un en-tête mal formé, 200 avec `Authorization: Bearer <jeton>` ; `/api/etat` accepté en local et refusé (401) depuis un hôte public sans jeton.
 - Le jeton : création dans un dossier temporaire, droits 600, stabilité, régénération, commande `jeton`.
@@ -332,6 +398,7 @@ Testé sur machine Linux (sans téléphone), avec des simulations :
 - La commande `diagnostic` : cas « tout est prêt » (serveur local réel + tunnel simulé vers ce même serveur), serveur absent, tunnel mort, URL passée en `--url`, URL invalide, fichier de tunnel absent, jeton du serveur différent du fichier, et lancement par la ligne de commande (code retour 0 ou 1). Le mode `public` note bien l'URL du tunnel dans `~/.termux-controle-tunnel` puis l'efface à l'arrêt.
 - L'adresse fixe : lecture de `~/.termux-controle-url-fixe` et de `TERMUX_CONTROLE_URL_FIXE`, normalisation de l'adresse (`/mcp` et `/` de fin retirés), refus d'une adresse qui n'est pas en `https://`.
 - Limites de `termux_shell` : commande trop longue refusée, délai plafonné à 60 s, commande à la limite acceptée.
+- Le pont avec Buffy (`tests/test_pont.py`, 28 tests) : commande exécutée une seule fois (l'id est noté avant le lancement), résultat écrit avec `id`, `code`, `sortie`, `fini`, id déjà présent dans `resultat.json`, code retour non nul, délai dépassé (code 124), sortie tronquée, id vide ignoré, JSON invalide, échec d'envoi du résultat sans relance, dépôt GitHub simulé (en-têtes, base64, conflit 409 réessayé), jeton absent ou refusé (401) sans fuite du jeton, et lancement réel par la ligne de commande (`pont.py --simulation --une-fois`, deux passages : un seul envoi).
 - La page web a été ouverte dans un vrai navigateur (sur ordinateur, en mode simulation) lors de l'étape précédente : elle s'affiche bien.
 
 Pas testable ici, **à vérifier sur le téléphone** :
@@ -342,10 +409,11 @@ Pas testable ici, **à vérifier sur le téléphone** :
 - Les commandes `termux-api` réelles et le rendu Android (batterie, Wi-Fi, volumes, lampe, vibration, notification, toast, presse-papier, ouverture d'URL).
 - `cmd audio set-ringer-mode` : son autorisation dépend du téléphone.
 - Le maintien du tunnel quand l'écran s'éteint (d'où le conseil « sans restriction de batterie » et `termux-wake-lock`).
+- Le pont avec Buffy en vrai : jeton GitHub dans `~/.termux-controle-github`, appels réels à l'API GitHub depuis Termux, dépôt d'une commande par Buffy dans `pont/commande.json`, exécution sur le téléphone et lecture de `pont/resultat.json`.
 
 ---
 
-## 10. Si ça coince
+## 11. Si ça coince
 
 | Souci | Quoi faire |
 | --- | --- |
@@ -359,5 +427,8 @@ Pas testable ici, **à vérifier sur le téléphone** :
 | Le serveur MCP stdio n'apparaît pas dans Freebuff Desktop | Vérifie `~/.agents/mcp.json` (JSON valide, chemin complet du script), puis relance Freebuff |
 | Android refuse le mode sonnerie | Change le mode à la main dans les réglages ; certains téléphones bloquent `cmd audio set-ringer-mode` |
 | Un script n'est pas trouvé | Mets-le dans `~/termux-controle/scripts/` ou donne son chemin via `TERMUX_CONTROLE_SCRIPT_...` |
+| Pont : « Jeton GitHub introuvable » | Crée le jeton Fine-grained (Contents: Read and write sur `mickeywillis20-hue/termux-controle`) et range-le dans `~/.termux-controle-github` (droits 600), voir 7.1 |
+| Pont : GitHub répond 401 ou 403 | Le jeton est mauvais, expiré, ou sans la permission « Contents: Read and write » sur le dépôt. Recrée-le et remplace le contenu de `~/.termux-controle-github` |
+| Pont : Buffy n'a pas de résultat | Vérifie que `python pont.py` tourne toujours dans Termux, puis relance-le. Le résultat n'apparaît qu'après le prochain passage (60 s) |
 
 Dis-moi le message exact affiché et ce que tu faisais, et on corrige ça vite.
