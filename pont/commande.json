@@ -1,5 +1,5 @@
 {
-  "id": "",
-  "commande": "",
-  "cree": ""
+  "id": "essai-1-batterie",
+  "commande": "termux-battery-status",
+  "cree": "2026-12-28T11:55:00Z"
 }
